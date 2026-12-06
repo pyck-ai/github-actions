@@ -437,6 +437,9 @@ const TOC_CLOSE_HIDDEN = "-->";
 const hasFixtureSegment = (rel, extra = []) =>
   rel.split("/").some((seg) => ["fixtures", "testdata", ...extra].includes(seg));
 
+/** Is this a generated file: `DO NOT EDIT` in its first 5 lines? */
+const isGenerated = (lines) => lines.slice(0, 5).some((l) => l.includes("DO NOT EDIT"));
+
 /** Is this markdown file a doc that needs a table of contents? */
 function isTocDoc(rel, lines) {
   const name = basename(rel);
@@ -444,7 +447,7 @@ function isTocDoc(rel, lines) {
   if (/^CHANGELOG/i.test(name) || /^PULL_REQUEST_TEMPLATE/i.test(name)) return false;
   if (/(?:^|\/)\.github\/ISSUE_TEMPLATE\//.test(rel)) return false;
   if (hasFixtureSegment(rel, ["node_modules"])) return false;
-  if (lines.slice(0, 5).some((l) => l.includes("DO NOT EDIT"))) return false;
+  if (isGenerated(lines)) return false;
   return true;
 }
 
@@ -716,8 +719,9 @@ async function check(root, profile, checkUrls, pyckBase, requireSkillHarness, fe
     const text = buf.toString("utf8");
     const lines = splitLines(text);
 
-    // Rule 3: only agent files (loaded whole) have a line limit.
-    if (sizeLimited && lines.length > AGENT_FILE_MAX_LINES) {
+    // Rule 3: only agent files (loaded whole) have a line limit; a generated
+    // file is not edited by hand, so its source is the file to size.
+    if (sizeLimited && lines.length > AGENT_FILE_MAX_LINES && !isGenerated(lines)) {
       let via = "";
       if (isLink) {
         const target = realpathSync(join(root, rel));

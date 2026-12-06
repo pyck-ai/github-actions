@@ -243,6 +243,13 @@ describe("agent-docs-check", () => {
       expect(out).not.toContain("agent-file-size");
       expect(code).toBe(0);
     });
+    it("has no limit for a generated file (DO NOT EDIT in its first 5 lines)", () =>
+      expectPass("size-generated-pass"));
+    it("fails the same 201-line file without the DO NOT EDIT marker", () =>
+      expectFail("size-generated-fail", [
+        ".claude/skills/demo/big.md:201: agent-file-size:",
+        "limit is 200",
+      ]));
     it("follows a skill-dir symlink, reports the link and names the target", () =>
       expectFail("size-symlink-fail", [
         ".claude/skills/demo/std.md:201: agent-file-size:",
