@@ -34,6 +34,7 @@ Out of the box, github-actions includes:
 - **`agent-docs-check`**: keeps agent-facing docs inside their budgets. See [agent-docs-check/README.md](./agent-docs-check/README.md).
 - **`docs-check`**: checks a docs folder for sentence-case headings, links to the company guidelines and markdownlint findings. See [docs-check/README.md](./docs-check/README.md).
 - **`gate`**: one pass/fail verdict over a workflow's jobs, for a required status check. See [gate/README.md](./gate/README.md).
+- **`signed-commit`**: commits the staged changes to a branch through the GraphQL API, so GitHub signs the commit for the GitHub App that owns the token, and fails with `stale=true` when the branch moved since the checkout. See [signed-commit/README.md](./signed-commit/README.md).
 - **`zizmor`**: installs a pinned zizmor and runs the caller's `task zizmor` to scan workflows and actions for security problems. See [zizmor/README.md](./zizmor/README.md).
 - **`gitleaks`**: installs a pinned gitleaks CLI and runs the caller's `task gitleaks` to scan git history for secrets. See [gitleaks/README.md](./gitleaks/README.md).
 
@@ -63,7 +64,7 @@ Prerequisites: Node.js 22 or later (`engines` in [package.json](./package.json);
 ## Documentation
 
 - [build-image.yml](./.github/workflows/build-image.yml), [tidy-repo.yml](./.github/workflows/tidy-repo.yml), [tidy-ghcr.yml](./.github/workflows/tidy-ghcr.yml): header comments own the contract of each reusable workflow.
-- [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [gate](./gate/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md): inputs, behaviour and design of each action.
+- [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [gate](./gate/README.md), [signed-commit](./signed-commit/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md): inputs, behaviour and design of each action.
 - [registry](./registry/README.md): the shared TypeScript registry core that `ghcr-tidy` and `branch-tidy` bundle.
 - [tidy-core](./tidy-core/README.md): the shared TypeScript plumbing (inputs, output, step summary, API-client factory, test fake) that `branch-tidy`, `run-tidy` and `cache-tidy` bundle.
 - [ghcr-tidy/src/cli.ts](./ghcr-tidy/src/cli.ts): `ghcr-tidy` flags and exit codes.

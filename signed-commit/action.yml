@@ -1,0 +1,40 @@
+name: signed-commit
+description: >-
+  Commit the staged changes to a branch through GitHub's GraphQL API, so
+  GitHub signs the commit for the GitHub App that owns the token. Fails with
+  `stale=true` when the branch moved since the checkout. Plain Node, no
+  dependencies.
+inputs:
+  token:
+    description: >-
+      A GitHub App installation token with `contents: write` on the repository.
+      A personal access token or GITHUB_TOKEN works too, but GitHub signs the
+      commit only for a GitHub App.
+    required: true
+  branch:
+    description: The branch to commit to. It must exist.
+    required: true
+  message:
+    description: >-
+      The commit message. The first line is the headline, the rest is the body.
+    required: true
+  repository:
+    description: The repository to commit to, as owner/name. Defaults to the current one.
+    required: false
+    default: ""
+  graphql-url:
+    description: The GraphQL endpoint. Defaults to the runner's GITHUB_GRAPHQL_URL.
+    required: false
+    default: ""
+outputs:
+  sha:
+    description: The new commit's oid. Empty when nothing was committed.
+  url:
+    description: The new commit's URL. Empty when nothing was committed.
+  committed:
+    description: "`true` when a commit was created, `false` when nothing was staged."
+  stale:
+    description: "`true` when the step failed because the branch moved since the checkout."
+runs:
+  using: node24
+  main: commit.mjs
