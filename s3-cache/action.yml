@@ -52,27 +52,41 @@ inputs:
     default: "false"
   endpoint:
     description: >-
-      The S3 endpoint. The default is the in-cluster cache server, reachable
-      from the pyck runners only. A caller may point at another server, for
-      example a node-local one.
+      The S3 endpoint for saves, lookups and restores that do not use
+      `read-endpoint`. Empty (default): the runner pool's
+      `PYCK_CACHE_ENDPOINT`.
     required: false
-    default: http://gha-cache.github-runner.svc:9000
+    default: ""
+  read-endpoint:
+    description: >-
+      The S3 endpoint for restores in mode `restore` that download (not with
+      `lookup-only`), for example the node-local read cache. Empty (default):
+      the runner pool's `PYCK_CACHE_READ_ENDPOINT`, and when that is unset
+      too, `endpoint`. Saves, lookups and mode `restore-save` always use
+      `endpoint`.
+    required: false
+    default: ""
   bucket:
     description: >-
-      The bucket to read and write. The caller's credentials must be allowed
-      on it and, for isolation, on nothing else.
+      The bucket to read and write. The credentials must be allowed on it and,
+      for isolation, on nothing else. Empty (default): the runner pool's
+      `PYCK_CACHE_BUCKET`.
     required: false
-    default: gha-cache
+    default: ""
   access-key-id:
     description: >-
-      Access key id for the bucket. No default: pass an org secret. When
-      empty, the action warns and does nothing.
-    required: true
+      Access key id for the bucket. Empty (default): the runner pool's
+      `PYCK_CACHE_ACCESS_KEY_ID`. When both are empty, the action warns and
+      does nothing.
+    required: false
+    default: ""
   secret-access-key:
     description: >-
-      Secret access key for the bucket. No default: pass an org secret. When
-      empty, the action warns and does nothing.
-    required: true
+      Secret access key for the bucket. Empty (default): the runner pool's
+      `PYCK_CACHE_SECRET_ACCESS_KEY`. When both are empty, the action warns and
+      does nothing.
+    required: false
+    default: ""
 outputs:
   cache-hit:
     description: >-
@@ -94,8 +108,10 @@ runs:
       shell: bash
       env:
         S3_CACHE_MODE: ${{ inputs.mode }}
+        S3_CACHE_LOOKUP_ONLY: ${{ inputs.lookup-only }}
         S3_CACHE_BUCKET: ${{ inputs.bucket }}
         S3_CACHE_ENDPOINT: ${{ inputs.endpoint }}
+        S3_CACHE_READ_ENDPOINT: ${{ inputs.read-endpoint }}
         S3_CACHE_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         S3_CACHE_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
       run: bash "$GITHUB_ACTION_PATH/check.sh"
@@ -117,11 +133,11 @@ runs:
       uses: runs-on/cache@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
       continue-on-error: ${{ inputs.fail-on-cache-miss != 'true' }}
       env:
-        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
-        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_ACCESS_KEY_ID: ${{ steps.check.outputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.check.outputs.secret-access-key }}
         AWS_REGION: us-east-1
-        RUNS_ON_S3_BUCKET_CACHE: ${{ inputs.bucket }}
-        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ inputs.endpoint }}
+        RUNS_ON_S3_BUCKET_CACHE: ${{ steps.check.outputs.bucket }}
+        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ steps.check.outputs.endpoint }}
         RUNS_ON_S3_FORCE_PATH_STYLE: "true"
         RUNS_ON_RUNNER_NAME: ""
       with:
@@ -137,11 +153,11 @@ runs:
       uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
       continue-on-error: ${{ inputs.fail-on-cache-miss != 'true' }}
       env:
-        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
-        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_ACCESS_KEY_ID: ${{ steps.check.outputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.check.outputs.secret-access-key }}
         AWS_REGION: us-east-1
-        RUNS_ON_S3_BUCKET_CACHE: ${{ inputs.bucket }}
-        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ inputs.endpoint }}
+        RUNS_ON_S3_BUCKET_CACHE: ${{ steps.check.outputs.bucket }}
+        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ steps.check.outputs.endpoint }}
         RUNS_ON_S3_FORCE_PATH_STYLE: "true"
         RUNS_ON_RUNNER_NAME: ""
       with:
@@ -157,11 +173,11 @@ runs:
       uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
       continue-on-error: true
       env:
-        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
-        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_ACCESS_KEY_ID: ${{ steps.check.outputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.check.outputs.secret-access-key }}
         AWS_REGION: us-east-1
-        RUNS_ON_S3_BUCKET_CACHE: ${{ inputs.bucket }}
-        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ inputs.endpoint }}
+        RUNS_ON_S3_BUCKET_CACHE: ${{ steps.check.outputs.bucket }}
+        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ steps.check.outputs.endpoint }}
         RUNS_ON_S3_FORCE_PATH_STYLE: "true"
         RUNS_ON_RUNNER_NAME: ""
       with:

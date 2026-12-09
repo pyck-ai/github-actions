@@ -24,11 +24,9 @@ A composite action over [runs-on/cache](https://github.com/runs-on/cache) (the p
     key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
     restore-keys: |
       npm-${{ runner.os }}-
-    access-key-id: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
-    secret-access-key: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
 ```
 
-The step restores the cache, and the job's post step saves it when the job succeeds and the exact key did not exist. Only runners inside the pyck cluster can reach the default endpoint; on any other runner the step warns and the job runs without a cache.
+The step restores the cache, and the job's post step saves it when the job succeeds and the exact key did not exist. The runner pool provides the cache server, the bucket and the key pair as environment variables, so the step passes no secret. Only runners inside the pyck cluster can reach the endpoint; on any other runner the step warns and the job runs without a cache.
 
 When you use this action, turn the built-in cache off, or both caches run: `cache: false` on `actions/setup-go`, no `cache:` on `actions/setup-node` and `actions/setup-python`.
 
@@ -36,14 +34,15 @@ When you use this action, turn the built-in cache off, or both caches run: `cach
 
 [`action.yml`](./action.yml) owns the inputs, their defaults and the outputs. What it does not say:
 
-- `access-key-id` and `secret-access-key` have no default on purpose, see [Isolation](#isolation). Pass an organization secret. When either is empty (a pull request from a fork has no secrets), the action warns and does nothing.
+- `endpoint`, `bucket`, `access-key-id` and `secret-access-key` default to empty, and an empty input falls back to the runner pool's variable: `PYCK_CACHE_ENDPOINT`, `PYCK_CACHE_BUCKET`, `PYCK_CACHE_ACCESS_KEY_ID` and `PYCK_CACHE_SECRET_ACCESS_KEY`. An input wins. [`check.sh`](./check.sh) reads them, because the `env` context of a workflow does not hold the runner's own environment. No default is baked into the action, see [Isolation](#isolation). When one is still missing (a runner outside the pool, with no input), the action warns and does nothing.
 - `mode: restore` and `mode: save` are `actions/cache/restore` and `actions/cache/save`: restore in one job, save in another, or save even when a later step fails. `restore-keys` and `lookup-only` do not apply to `save`.
 - `cache-hit` is `true` on an exact match, `false` on a `restore-keys` match, and empty on a miss, as in `actions/cache`. `cache-matched-key` is set in `mode: restore` only, because the combined `runs-on/cache` action has no such output.
-- `endpoint` is the knob for another cache server, for example a node-local one (`http://gha-cache-node.github-runner.svc:9000`) once it exists; it needs a bucket and credentials of its own.
+- `read-endpoint` (default `PYCK_CACHE_READ_ENDPOINT`, which may be unset) is the node-local read cache, used only for a restore in `mode: restore` that downloads. Saves, `lookup-only` and `mode: restore-save` use `endpoint`. The read cache is an nginx in front of the cache server that caches presigned object GETs and nothing else: a listing (how an entry is found), a save and a GET signed in headers pass through to the server. Many jobs on one node that restore the same entry then cross the server's link once, not once per job. A piece is served for an hour after it was fetched, even when the entry was deleted meanwhile; entries are written once, so that is harmless. The design is `infrastructure/gha-cache-node` in pyck-ai/deployment.
+- `endpoint` is also the knob for another cache server; it needs a bucket and credentials of its own.
 
 ## Examples
 
-Each example is the whole cache step plus what it is for. The credentials lines are left out of all but the first; add them to each.
+Each example is the whole cache step plus what it is for. For Go, prefer [setup-go](../setup-go/README.md), which does all of this in one step.
 
 Go, with `go.sum` as the key. `go env` runs after `setup-go`, so `GOCACHE` and `GOMODCACHE` are the real paths:
 
@@ -65,8 +64,6 @@ Go, with `go.sum` as the key. `go env` runs after `setup-go`, so `GOCACHE` and `
     restore-keys: |
       go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-
       go-${{ runner.os }}-
-    access-key-id: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
-    secret-access-key: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
 ```
 
 The `github.sha` suffix makes every push a new key: the action saves only when the exact key is missing, so without it a branch saves once per `go.sum` and later pushes restore that old entry. pyck's own go-cache action explains the key shape in full: [`.github/actions/go-cache/action.yml`](https://github.com/pyck-ai/pyck/blob/main/.github/actions/go-cache/action.yml).
@@ -120,14 +117,14 @@ Playwright browsers, keyed on the lockfile that pins the Playwright version. Run
 
 ## Isolation
 
-The default endpoint and bucket belong to pyck-ai's cache server, and this repository is public, so the action carries no credential. Whoever holds the access key can read and write every entry in its bucket:
+This repository is public, so the action carries no endpoint, bucket or credential: the runner pool provides them, or the caller passes them. Whoever holds the access key can read and write every entry in its bucket:
 
 - An entry is stored at `cache/<repository>/<version hash>/<key>`, and a lookup lists that prefix. The repository segment comes from the job's `GITHUB_REPOSITORY`, which a step in the job can change. It separates repositories by convention, not by access control. There is no branch or pull request scoping either, unlike `actions/cache`: any ref reads the entries of any other ref in the same bucket, and a job with the key can overwrite what the default branch restores.
-- So isolation is by credential and bucket. A repository in pyck-projects passes its own bucket and an organization secret holding a key that is allowed on that bucket only, and never receives the pyck-ai key.
+- So isolation is by credential and bucket. A pool for another organization sets its own `PYCK_CACHE_*` variables, a key that is allowed on that bucket only, and never holds the pyck-ai key. A repository may also pass its own through the inputs.
 
 Two things must be true before the customer organization is isolated from pyck-ai's caches:
 
-1. The pyck-ai key pair must not be readable by customer jobs. Today pyck hard-codes it in `.github/actions/go-cache/action.yml` and in a prune script. Both sit in a private repository, but any job that can read that repository reads the pair. Move it to an organization secret, and rotate it when it was ever visible to a customer-facing job.
+1. The pyck-ai key pair must not be readable by customer jobs. Today pyck hard-codes it in `.github/actions/go-cache/action.yml` and in a prune script. Both sit in a private repository, but any job that can read that repository reads the pair. The pool's variables replace the copies; rotate the key when it was ever visible to a customer-facing job. A job on a pyck pool can read the pool's key from its environment, so the pools must not be shared with customer jobs.
 2. The cache server needs a second bucket and a second key whose policy is limited to it. That is deployment work (`infrastructure/gha-cache` in pyck-ai/deployment), not part of this repository. Until it exists, a pyck-projects repository cannot use this action without sharing pyck-ai's bucket.
 
 ## Behaviour
