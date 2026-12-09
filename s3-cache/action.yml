@@ -1,0 +1,169 @@
+name: s3-cache
+description: >-
+  Restores and saves a cache in an S3-compatible bucket (by default the
+  in-cluster RustFS cache server of the pyck runners) instead of GitHub's
+  cache service. A drop-in for actions/cache with the same path, key and
+  restore-keys inputs, built on runs-on/cache. A cache server error never
+  fails the job; the step warns and the job runs without a cache. Bucket and
+  credentials are inputs with no secret defaults, so a caller outside pyck-ai
+  passes its own and cannot read another caller's entries.
+
+  runs-on/cache is pinned by commit in each of the three steps below; keep
+  the three pins equal. Read the README before using it from a repository
+  outside pyck-ai.
+inputs:
+  path:
+    description: >-
+      Files, directories and wildcard patterns to cache, one per line, as in
+      actions/cache.
+    required: true
+  key:
+    description: >-
+      The exact key to restore and save under. Save skips when this key
+      already exists. Keys are limited to 512 characters and may not contain a
+      comma.
+    required: true
+  restore-keys:
+    description: >-
+      Prefixes, one per line, tried in order when the exact key is missing.
+      The newest object under each prefix wins. In a `save` mode this is
+      ignored.
+    required: false
+    default: ""
+  mode:
+    description: >-
+      `restore-save` (default) restores in this step and saves in the job's
+      post step; `restore` only restores; `save` only saves, at this step.
+      Any other value fails the step.
+    required: false
+    default: restore-save
+  lookup-only:
+    description: >-
+      `true` checks whether an entry exists without downloading it. Ignored
+      in mode `save`.
+    required: false
+    default: "false"
+  fail-on-cache-miss:
+    description: >-
+      `true` fails the step when no entry matches key or restore-keys. The
+      only case where this action fails on a cache result. Ignored in mode
+      `save`.
+    required: false
+    default: "false"
+  endpoint:
+    description: >-
+      The S3 endpoint. The default is the in-cluster cache server, reachable
+      from the pyck runners only. A caller may point at another server, for
+      example a node-local one.
+    required: false
+    default: http://gha-cache.github-runner.svc:9000
+  bucket:
+    description: >-
+      The bucket to read and write. The caller's credentials must be allowed
+      on it and, for isolation, on nothing else.
+    required: false
+    default: gha-cache
+  access-key-id:
+    description: >-
+      Access key id for the bucket. No default: pass an org secret. When
+      empty, the action warns and does nothing.
+    required: true
+  secret-access-key:
+    description: >-
+      Secret access key for the bucket. No default: pass an org secret. When
+      empty, the action warns and does nothing.
+    required: true
+outputs:
+  cache-hit:
+    description: >-
+      `true` on an exact key match, `false` when only a restore key matched,
+      empty when nothing matched (as actions/cache) and when the action did
+      nothing. Empty in mode `save`.
+    value: ${{ steps.both.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+  cache-matched-key:
+    description: >-
+      The key of the entry that was restored: the exact key or a restore-keys
+      match. Set in mode `restore` only, because runs-on/cache's combined
+      action does not expose it. Empty otherwise.
+    value: ${{ steps.restore.outputs.cache-matched-key }}
+runs:
+  using: composite
+  steps:
+    - name: Check the cache settings
+      id: check
+      shell: bash
+      env:
+        S3_CACHE_MODE: ${{ inputs.mode }}
+        S3_CACHE_BUCKET: ${{ inputs.bucket }}
+        S3_CACHE_ENDPOINT: ${{ inputs.endpoint }}
+        S3_CACHE_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        S3_CACHE_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"
+
+    # The three steps below differ only in the runs-on/cache entry point and
+    # the inputs it takes. Their env is the same and is written out each time
+    # because composite steps cannot share an env block. See the README for
+    # why each variable is set; the facts for pyck's own copy are in
+    # pyck-ai/pyck, .github/actions/go-cache/action.yml.
+    #
+    # continue-on-error covers what runs-on/cache still raises as a failure
+    # (an invalid key, for one) so that a cache problem never fails the job.
+    # A requested fail-on-cache-miss is the one failure that is kept.
+
+    # Restores now, saves in the post step (post-if success()).
+    - name: Restore and save the cache
+      id: both
+      if: steps.check.outputs.enabled == 'true' && inputs.mode == 'restore-save'
+      uses: runs-on/cache@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+      continue-on-error: ${{ inputs.fail-on-cache-miss != 'true' }}
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_REGION: us-east-1
+        RUNS_ON_S3_BUCKET_CACHE: ${{ inputs.bucket }}
+        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ inputs.endpoint }}
+        RUNS_ON_S3_FORCE_PATH_STYLE: "true"
+        RUNS_ON_RUNNER_NAME: ""
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+        lookup-only: ${{ inputs.lookup-only }}
+        fail-on-cache-miss: ${{ inputs.fail-on-cache-miss }}
+
+    - name: Restore the cache
+      id: restore
+      if: steps.check.outputs.enabled == 'true' && inputs.mode == 'restore'
+      uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+      continue-on-error: ${{ inputs.fail-on-cache-miss != 'true' }}
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_REGION: us-east-1
+        RUNS_ON_S3_BUCKET_CACHE: ${{ inputs.bucket }}
+        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ inputs.endpoint }}
+        RUNS_ON_S3_FORCE_PATH_STYLE: "true"
+        RUNS_ON_RUNNER_NAME: ""
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+        lookup-only: ${{ inputs.lookup-only }}
+        fail-on-cache-miss: ${{ inputs.fail-on-cache-miss }}
+
+    - name: Save the cache
+      id: save
+      if: steps.check.outputs.enabled == 'true' && inputs.mode == 'save'
+      uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+      continue-on-error: true
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_REGION: us-east-1
+        RUNS_ON_S3_BUCKET_CACHE: ${{ inputs.bucket }}
+        RUNS_ON_S3_BUCKET_ENDPOINT: ${{ inputs.endpoint }}
+        RUNS_ON_S3_FORCE_PATH_STYLE: "true"
+        RUNS_ON_RUNNER_NAME: ""
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
