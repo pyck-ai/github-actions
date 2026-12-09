@@ -1,0 +1,215 @@
+name: setup-go
+description: >-
+  Sets up Go, its build and module caches and its module proxy on the pyck
+  runners in one step. Installs Go only when the runner's is older than the
+  go.mod or go.work asks for, caches GOCACHE and GOMODCACHE in the pyck cache
+  server through s3-cache, and points GOPROXY and GOPRIVATE at pyck's. On any
+  other runner it runs actions/setup-go with its own cache. Read the README
+  before using it.
+inputs:
+  go-version-file:
+    description: >-
+      The go.mod or go.work that names the Go version. Its `toolchain` line
+      wins over its `go` line. Relative to the workspace.
+    required: false
+    default: go.mod
+  cache-dependency-path:
+    description: >-
+      Files, one glob per line, whose hash is part of the GOCACHE key. A
+      repository with several modules that cache them apart passes the go.sum
+      of one module.
+    required: false
+    default: "**/go.sum"
+  cache-key-prefix:
+    description: >-
+      The first part of the GOCACHE key, `go-<prefix>/<variant>@<ref>:...`.
+      Empty (default): the repository name. For a repository with several
+      modules, the module directory. Letters, digits and `.`, `_`, `/`, `-`
+      only.
+    required: false
+    default: ""
+  variant:
+    description: >-
+      One name per kind of job that compiles with its own flags (lint, test).
+      Go keys every compile action by its build flags, so two kinds share no
+      GOCACHE content and must not share an entry, or the last writer wins.
+    required: false
+    default: default
+  modcache:
+    description: >-
+      How the shared module cache (GOMODCACHE) is used. `restore-save`
+      restores it now and saves it in the job's post step when it was not an
+      exact hit. `restore` only restores it, through the node-local read cache
+      when the pool has one. `save` looks the entry up and, when it is
+      missing, restores the best other entry, runs `download-command` and
+      saves; the job then caches no GOCACHE. Use `save` in one job per run and
+      `restore` in the jobs that compile.
+    required: false
+    default: restore-save
+  modcache-scope:
+    description: >-
+      The name of the shared module entry, `go-modcache/<scope>@<ref>:...`.
+      Repositories do not share entries (the bucket path holds the
+      repository), so the default is enough unless one repository keeps two
+      module sets apart. Same characters as `cache-key-prefix`.
+    required: false
+    default: all
+  modcache-dependency-path:
+    description: >-
+      Files, one glob per line, whose hash is the module entry's key. The
+      hash must be the same before and after `download-command`, so leave
+      generated go.sum files out with a `!` pattern.
+    required: false
+    default: |
+      go.work
+      **/go.sum
+  download-command:
+    description: >-
+      The shell command that fills GOMODCACHE in `modcache: save`, run in the
+      workspace. It saves only when this succeeds.
+    required: false
+    default: go mod download
+outputs:
+  go-version:
+    description: The Go version in use, as `go env GOVERSION` without the `go` prefix.
+    value: ${{ steps.dirs.outputs.go-version || steps.install.outputs.go-version }}
+  cache-hit:
+    description: >-
+      The GOCACHE entry, as in s3-cache: `true` on an exact key match, `false`
+      when only a restore key matched, empty on a miss. Off a pyck runner, the
+      output of actions/setup-go.
+    value: ${{ steps.build.outputs.cache-hit || steps.install.outputs.cache-hit }}
+  modcache-hit:
+    description: >-
+      The GOMODCACHE entry, same values as `cache-hit`. In `modcache: save`
+      the lookup's result: `true` means nothing was downloaded or saved.
+    value: ${{ steps.mod.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve the runner and the Go proxy
+      id: env
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/env.sh"
+
+    - name: Compare the runner's Go with the project's
+      id: version
+      if: steps.env.outputs.pyck == 'true'
+      shell: bash
+      env:
+        GO_VERSION_FILE: ${{ inputs.go-version-file }}
+      run: bash "$GITHUB_ACTION_PATH/go-version.sh"
+
+    # Off our runners: actions/setup-go with its own cache. On them: only when
+    # the runner's Go does not satisfy the file, and with `cache: false`,
+    # because s3-cache caches instead. The pin is a full commit sha.
+    - name: Install Go
+      id: install
+      if: steps.env.outputs.pyck != 'true' || steps.version.outputs.needs-install == 'true'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.go-version-file }}
+        cache: ${{ steps.env.outputs.pyck != 'true' }}
+
+    # Outside the repository and with GOTOOLCHAIN=local. Inside a module whose
+    # go.mod asks for a newer Go than the image has, `go env` first downloads
+    # that toolchain into GOMODCACHE as read-only files, and the module cache
+    # restore then fails on every one of them ("Cannot open: File exists", tar
+    # exit 2): the cache counted as a miss and every job downloaded and
+    # uploaded 1 to 2 GB for nothing (pyck-ai/pyck, .github/actions/go-cache).
+    - name: Resolve the Go cache directories
+      id: dirs
+      if: steps.env.outputs.pyck == 'true'
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        GOTOOLCHAIN: local
+      run: |
+        {
+          echo "gocache=$(go env GOCACHE)"
+          echo "gomodcache=$(go env GOMODCACHE)"
+          echo "go-version=$(go env GOVERSION | sed 's/^go//')"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: Build the cache keys
+      id: keys
+      if: steps.env.outputs.pyck == 'true'
+      shell: bash
+      env:
+        KEY_PREFIX: ${{ inputs.cache-key-prefix }}
+        KEY_VARIANT: ${{ inputs.variant }}
+        KEY_SCOPE: ${{ inputs.modcache-scope }}
+        MODCACHE: ${{ inputs.modcache }}
+        REF_NAME: ${{ github.ref_name }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        COMMIT_SHA: ${{ github.sha }}
+        BUILD_HASH: ${{ hashFiles(inputs.cache-dependency-path) }}
+        MOD_HASH: ${{ hashFiles(inputs.modcache-dependency-path) }}
+      run: bash "$GITHUB_ACTION_PATH/keys.sh"
+
+    # The shared module cache: every module of a workspace needs nearly the
+    # same downloads, so one entry serves all jobs and the per-job GOCACHE
+    # entries leave the modules out. In `save` it only looks the entry up
+    # (lookup-only lists the bucket and downloads nothing); `restore` reads
+    # through the node-local read cache and `restore-save` saves in the post
+    # step. The pinned s3-cache commit must be one that reads the runner
+    # pool's PYCK_CACHE_* variables.
+    - name: Cache the Go module cache
+      id: mod
+      if: steps.env.outputs.pyck == 'true'
+      uses: pyck-ai/github-actions/s3-cache@8eac161b79789b7284542440020d851cafa3a1b3 # s3-cache with the PYCK_CACHE_* defaults
+      with:
+        mode: ${{ inputs.modcache == 'save' && 'restore' || inputs.modcache }}
+        lookup-only: ${{ inputs.modcache == 'save' }}
+        path: ${{ steps.dirs.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.mod-key }}
+        restore-keys: ${{ steps.keys.outputs.mod-restore-keys }}
+
+    # This ref has no entry for this dependency set: start from the best other
+    # one, so only the difference comes from the Go proxy. Through the cache
+    # server itself, not the node-local read cache: this job saves next, and a
+    # node without the read cache must not stop it.
+    - name: Restore the newest other Go module cache
+      if: steps.env.outputs.pyck == 'true' && inputs.modcache == 'save' && steps.mod.outputs.cache-hit != 'true'
+      uses: pyck-ai/github-actions/s3-cache@8eac161b79789b7284542440020d851cafa3a1b3 # s3-cache with the PYCK_CACHE_* defaults
+      with:
+        mode: restore
+        read-endpoint: ${{ steps.env.outputs.cache-endpoint }}
+        path: ${{ steps.dirs.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.mod-key }}
+        restore-keys: ${{ steps.keys.outputs.mod-restore-keys }}
+
+    # No GOTOOLCHAIN=local: when a file the command reads asks for a newer Go
+    # than the one installed, the toolchain is downloaded into GOMODCACHE now,
+    # so it is saved with the modules and the jobs find it after their restore.
+    # Only a warning on failure: the cache is optional, and the jobs that wait
+    # for this one download what they lack.
+    - name: Download the Go modules
+      id: download
+      if: steps.env.outputs.pyck == 'true' && inputs.modcache == 'save' && steps.mod.outputs.cache-hit != 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        DOWNLOAD_COMMAND: ${{ inputs.download-command }}
+      run: bash -eo pipefail -c "$DOWNLOAD_COMMAND"
+
+    # Only after a download that succeeded: a partial entry saved under the
+    # exact key would be hit by every later run.
+    - name: Save the Go module cache
+      if: steps.env.outputs.pyck == 'true' && inputs.modcache == 'save' && steps.mod.outputs.cache-hit != 'true' && steps.download.outcome == 'success'
+      uses: pyck-ai/github-actions/s3-cache@8eac161b79789b7284542440020d851cafa3a1b3 # s3-cache with the PYCK_CACHE_* defaults
+      with:
+        mode: save
+        path: ${{ steps.dirs.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.mod-key }}
+
+    # The build cache of this job kind. Not in `modcache: save`: that job only
+    # downloads, and an entry saved from it would hold next to nothing.
+    - name: Cache the Go build cache
+      id: build
+      if: steps.env.outputs.pyck == 'true' && inputs.modcache != 'save'
+      uses: pyck-ai/github-actions/s3-cache@8eac161b79789b7284542440020d851cafa3a1b3 # s3-cache with the PYCK_CACHE_* defaults
+      with:
+        path: ${{ steps.dirs.outputs.gocache }}
+        key: ${{ steps.keys.outputs.build-key }}
+        restore-keys: ${{ steps.keys.outputs.build-restore-keys }}
