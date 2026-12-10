@@ -38,7 +38,7 @@ Retention is one uniform, semver-aware algorithm applied identically to every pa
 - A tag decomposes into a kind and a version by a single lexical rule.
 - The newest N majors, N minors within each, and N patches within each are kept (`keepMajors`, `keepMinors`, `keepPatches`).
 - A digest is a keep-root if at least one of its tags survives that windowing.
-- Independently, any version younger than `keepDays` is never deleted, tagged or not. It is the single remaining age-based control, and the most dangerous one to lower.
+- Independently, any version row younger than `keepDays` is never deleted, tagged or not, and a tagged digest younger than `keepDays` (or of unknown age) also keeps all of its children, so its tags keep resolving even when a child's own version row is older (GHCR reuses the old row of a byte-identical manifest). An untagged young index that is only pulled by digest is not protected this way: its older children can be deleted. It is the single remaining age-based control, and the most dangerous one to lower.
 
 The tool computes the delete set (registry-rooted keep set, reachability, day window), emits a plan, and applies it.
 

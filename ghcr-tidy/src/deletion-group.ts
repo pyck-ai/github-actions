@@ -179,27 +179,28 @@ export async function buildDeletionGroups(
 
 /**
  * Static integrity assertion: no digest in `DELETE` may still be
- * referenced as a child of a digest in `reachable` (a "surviving parent").
- * `edges` here should be the reachability walk's own edge map; every
- * digest it contains as a key was successfully resolved, so its recorded
- * children are exactly what the registry itself reports.
+ * referenced as a child of a digest that is NOT in `DELETE` (a "surviving
+ * parent"), however it survives (reachable from a keep-root, or kept by
+ * age). `edges` should be every known parent-to-children edge (the live
+ * roots' own children plus the reachability walk's edges); every digest it
+ * contains as a key was successfully resolved, so its recorded children
+ * are exactly what the registry itself reports.
  *
  * Throws on violation. Intended to run once per planned package as the
  * final sanity check before a plan is returned to the caller.
  */
 export function assertNoSurvivingParent(
   deleteSet: ReadonlySet<Digest>,
-  reachable: ReadonlySet<Digest>,
   edges: ReadonlyMap<Digest, readonly Digest[]>,
 ): void {
   for (const [parent, children] of edges) {
-    if (!reachable.has(parent)) {
+    if (deleteSet.has(parent)) {
       continue;
     }
     for (const child of children) {
       if (deleteSet.has(child)) {
         throw new Error(
-          `plan integrity violation: ${child} is planned for deletion but reachable parent ${parent} still references it`,
+          `plan integrity violation: ${child} is planned for deletion but surviving parent ${parent} still references it`,
         );
       }
     }

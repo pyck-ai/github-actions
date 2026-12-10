@@ -13797,9 +13797,9 @@ function parsePlan(raw) {
  * the same package. The planning core's own construction
  * (`buildDeletionGroups`'s shared `visited` set) already guarantees this
  * for a plan built in the same process, but the persisted `Plan` schema
- * intentionally does not carry the full `reachable`/`edges` data
+ * intentionally does not carry the full `edges` data
  * `assertNoSurvivingParent` (`deletion-group.ts`) needs to re-verify the
- * stronger "no surviving KEPT parent" property, that property was
+ * stronger "no surviving parent" property, that property was
  * already checked once, in-process, before this plan was ever persisted
  * (see `plan.ts`'s call to `assertNoSurvivingParent`). This check is the
  * defense-in-depth re-verification available from the persisted shape
@@ -15161,22 +15161,24 @@ async function buildDeletionGroups(path, deleteSet, liveRootDigests, rootChildre
 }
 /**
  * Static integrity assertion: no digest in `DELETE` may still be
- * referenced as a child of a digest in `reachable` (a "surviving parent").
- * `edges` here should be the reachability walk's own edge map; every
- * digest it contains as a key was successfully resolved, so its recorded
- * children are exactly what the registry itself reports.
+ * referenced as a child of a digest that is NOT in `DELETE` (a "surviving
+ * parent"), however it survives (reachable from a keep-root, or kept by
+ * age). `edges` should be every known parent-to-children edge (the live
+ * roots' own children plus the reachability walk's edges); every digest it
+ * contains as a key was successfully resolved, so its recorded children
+ * are exactly what the registry itself reports.
  *
  * Throws on violation. Intended to run once per planned package as the
  * final sanity check before a plan is returned to the caller.
  */
-function assertNoSurvivingParent(deleteSet, reachable, edges) {
+function assertNoSurvivingParent(deleteSet, edges) {
     for (const [parent, children] of edges) {
-        if (!reachable.has(parent)) {
+        if (deleteSet.has(parent)) {
             continue;
         }
         for (const child of children) {
             if (deleteSet.has(child)) {
-                throw new Error(`plan integrity violation: ${child} is planned for deletion but reachable parent ${parent} still references it`);
+                throw new Error(`plan integrity violation: ${child} is planned for deletion but surviving parent ${parent} still references it`);
             }
         }
     }
@@ -15268,10 +15270,19 @@ function mergeEdges(a, b) {
  * ALL         = Packages API versions (id, digest, createdAt); version ids and ages ONLY
  * LIVE_ROOTS  = image(TAGMAP), from the REGISTRY tag list (never the Packages API's `tags`)
  * KEEP_ROOTS  = { d in LIVE_ROOTS : exists t in d.tags . RETAINED(t) }; see `retain.ts`
- * REACHABLE   = least fixed point containing KEEP_ROOTS, closed under CHILDREN
  * INFLIGHT    = { v in ALL : age(v) < keepDays }
+ * WALK_ROOTS  = KEEP_ROOTS union { d in LIVE_ROOTS : d in INFLIGHT or d has no version row }
+ * REACHABLE   = least fixed point containing WALK_ROOTS, closed under CHILDREN
  * DELETE      = ALL \ (REACHABLE union INFLIGHT)
  * ```
+ *
+ * `INFLIGHT` itself is per version row and not closed under children: a
+ * child can be older than the index that references it (GHCR keeps the old
+ * row of a byte-identical manifest pushed again). Seeding the walk with
+ * young tagged roots is what keeps such a child alive for as long as the
+ * tagged index is. A young index with no tag is not a walk root.
+ * {@link assertNoSurvivingParent} then checks the result: no known edge
+ * may lead from a digest outside `DELETE` to one inside it.
  *
  * FAIL-CLOSED: if any keep-root or any of its descendants fails to
  * resolve, the WHOLE package is skipped; see {@link buildLiveRoots} and
@@ -15306,7 +15317,24 @@ async function planPackage(options) {
     const { roots, rootChildren } = liveRootsResult;
     const now = clock.now();
     const keepRoots = computeKeepRoots(roots, policy.retention);
-    const { result: reachResult, brokenRoots } = await computeReachabilityToleratingBrokenRoots(path, keepRoots, rootChildren, registry, options.reachability, options.deleteBrokenRoots ?? false);
+    const inflight = new Set();
+    for (const v of versions) {
+        const ageDays = (now.getTime() - v.createdAt.getTime()) / MS_PER_DAY;
+        if (ageDays < policy.keepDays) {
+            inflight.add(v.digest);
+        }
+    }
+    // A tagged root that survives by age (or whose age is unknown) must keep
+    // its children too: GHCR reuses the old version row of a byte-identical
+    // child manifest, so a child can be older than the index that references
+    // it. Seeding the walk with these roots makes their children reachable.
+    const walkRoots = new Set(keepRoots);
+    for (const r of roots) {
+        if (inflight.has(r.digest) || !versionsByDigest.has(r.digest)) {
+            walkRoots.add(r.digest);
+        }
+    }
+    const { result: reachResult, brokenRoots } = await computeReachabilityToleratingBrokenRoots(path, walkRoots, rootChildren, registry, options.reachability, options.deleteBrokenRoots ?? false);
     if (reachResult.status === "failed") {
         return {
             status: "skipped",
@@ -15315,13 +15343,6 @@ async function planPackage(options) {
         };
     }
     const { reachable, edges } = reachResult;
-    const inflight = new Set();
-    for (const v of versions) {
-        const ageDays = (now.getTime() - v.createdAt.getTime()) / MS_PER_DAY;
-        if (ageDays < policy.keepDays) {
-            inflight.add(v.digest);
-        }
-    }
     const deleteSet = new Set();
     for (const v of versions) {
         if (!reachable.has(v.digest) && !inflight.has(v.digest)) {
@@ -15332,8 +15353,9 @@ async function planPackage(options) {
         return { status: "nothing-to-do" };
     }
     const liveRootDigests = new Set(roots.map((r) => r.digest));
-    const groups = await buildDeletionGroups(path, deleteSet, liveRootDigests, mergeEdges(rootChildren, edges), registry);
-    assertNoSurvivingParent(deleteSet, reachable, edges);
+    const knownEdges = mergeEdges(rootChildren, edges);
+    const groups = await buildDeletionGroups(path, deleteSet, liveRootDigests, knownEdges, registry);
+    assertNoSurvivingParent(deleteSet, knownEdges);
     const versionIdByDigest = new Map();
     for (const d of deleteSet) {
         const v = versionsByDigest.get(d);

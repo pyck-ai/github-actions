@@ -22,10 +22,11 @@ const MS_PER_DAY = 86_400_000;
  * `retain.ts`'s `RetentionPolicy` doc): it decides which TAGS survive,
  * with no age component of its own at all. `keepDays` is the sole
  * age-based control left in this tool, applied uniformly to EVERY
- * version regardless of tags; it is what makes "any version younger
- * than `keepDays` is never deleted, tagged or not" an independent
- * guarantee (`INFLIGHT` below) rather than something retention also has
- * to express. This is the field the old two-knob split (`keepDays` on
+ * version regardless of tags: a version row younger than `keepDays` is
+ * never deleted (`INFLIGHT` below), and a TAGGED root that is young (or of
+ * unknown age) also keeps its whole manifest closure, so its tag keeps
+ * resolving. A young index that carries no tag, pulled only by digest, is
+ * not protected: its older children can still be deleted. This is the field the old two-knob split (`keepDays` on
  * roots, `graceDays` on every version) collapsed into: the root-only age
  * clause that caused the 2026-09-20 incident is gone, and this is the
  * survivor, carrying `graceDays`'s old semantics under the name the
@@ -214,10 +215,19 @@ function mergeEdges(
  * ALL         = Packages API versions (id, digest, createdAt); version ids and ages ONLY
  * LIVE_ROOTS  = image(TAGMAP), from the REGISTRY tag list (never the Packages API's `tags`)
  * KEEP_ROOTS  = { d in LIVE_ROOTS : exists t in d.tags . RETAINED(t) }; see `retain.ts`
- * REACHABLE   = least fixed point containing KEEP_ROOTS, closed under CHILDREN
  * INFLIGHT    = { v in ALL : age(v) < keepDays }
+ * WALK_ROOTS  = KEEP_ROOTS union { d in LIVE_ROOTS : d in INFLIGHT or d has no version row }
+ * REACHABLE   = least fixed point containing WALK_ROOTS, closed under CHILDREN
  * DELETE      = ALL \ (REACHABLE union INFLIGHT)
  * ```
+ *
+ * `INFLIGHT` itself is per version row and not closed under children: a
+ * child can be older than the index that references it (GHCR keeps the old
+ * row of a byte-identical manifest pushed again). Seeding the walk with
+ * young tagged roots is what keeps such a child alive for as long as the
+ * tagged index is. A young index with no tag is not a walk root.
+ * {@link assertNoSurvivingParent} then checks the result: no known edge
+ * may lead from a digest outside `DELETE` to one inside it.
  *
  * FAIL-CLOSED: if any keep-root or any of its descendants fails to
  * resolve, the WHOLE package is skipped; see {@link buildLiveRoots} and
@@ -256,9 +266,28 @@ export async function planPackage(options: PlanPackageOptions): Promise<PackageP
   const now = clock.now();
   const keepRoots = computeKeepRoots(roots, policy.retention);
 
+  const inflight = new Set<Digest>();
+  for (const v of versions) {
+    const ageDays = (now.getTime() - v.createdAt.getTime()) / MS_PER_DAY;
+    if (ageDays < policy.keepDays) {
+      inflight.add(v.digest);
+    }
+  }
+
+  // A tagged root that survives by age (or whose age is unknown) must keep
+  // its children too: GHCR reuses the old version row of a byte-identical
+  // child manifest, so a child can be older than the index that references
+  // it. Seeding the walk with these roots makes their children reachable.
+  const walkRoots = new Set(keepRoots);
+  for (const r of roots) {
+    if (inflight.has(r.digest) || !versionsByDigest.has(r.digest)) {
+      walkRoots.add(r.digest);
+    }
+  }
+
   const { result: reachResult, brokenRoots } = await computeReachabilityToleratingBrokenRoots(
     path,
-    keepRoots,
+    walkRoots,
     rootChildren,
     registry,
     options.reachability,
@@ -273,14 +302,6 @@ export async function planPackage(options: PlanPackageOptions): Promise<PackageP
   }
   const { reachable, edges } = reachResult;
 
-  const inflight = new Set<Digest>();
-  for (const v of versions) {
-    const ageDays = (now.getTime() - v.createdAt.getTime()) / MS_PER_DAY;
-    if (ageDays < policy.keepDays) {
-      inflight.add(v.digest);
-    }
-  }
-
   const deleteSet = new Set<Digest>();
   for (const v of versions) {
     if (!reachable.has(v.digest) && !inflight.has(v.digest)) {
@@ -293,15 +314,10 @@ export async function planPackage(options: PlanPackageOptions): Promise<PackageP
   }
 
   const liveRootDigests = new Set(roots.map((r) => r.digest));
-  const groups = await buildDeletionGroups(
-    path,
-    deleteSet,
-    liveRootDigests,
-    mergeEdges(rootChildren, edges),
-    registry,
-  );
+  const knownEdges = mergeEdges(rootChildren, edges);
+  const groups = await buildDeletionGroups(path, deleteSet, liveRootDigests, knownEdges, registry);
 
-  assertNoSurvivingParent(deleteSet, reachable, edges);
+  assertNoSurvivingParent(deleteSet, knownEdges);
 
   const versionIdByDigest = new Map<Digest, number>();
   for (const d of deleteSet) {

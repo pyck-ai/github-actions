@@ -385,6 +385,118 @@ describe("planPackage", () => {
     });
   });
 
+  describe("a tagged index outside its window but younger than keepDays", () => {
+    // GHCR reuses the old version row (and its old created_at) for a
+    // byte-identical platform manifest pushed again under a new index, so a
+    // child can be older than its parent index. The tag must keep resolving
+    // for as long as the index survives.
+    function world(indexCreatedAt: string | null): FakeGhcr {
+      const fake = new FakeGhcr();
+      fake
+        .setManifest(digest("sha256:kept"), {})
+        .setManifest(digest("sha256:young-index"), {
+          children: [
+            { digest: "sha256:old-amd64", platform: { architecture: "amd64" } },
+            { digest: "sha256:old-arm64", platform: { architecture: "arm64" } },
+            {
+              digest: "sha256:att",
+              annotations: { "vnd.docker.reference.type": "attestation-manifest" },
+            },
+          ],
+        })
+        .setManifest(digest("sha256:old-amd64"), {})
+        .setManifest(digest("sha256:old-arm64"), {})
+        .setManifest(digest("sha256:att"), {})
+        .setTag(tag("latest"), digest("sha256:kept"))
+        .setTag(tag("1.0"), digest("sha256:young-index"))
+        .addVersion(version(10, "sha256:kept", RECENT, ["latest"]))
+        .addVersion(version(1, "sha256:old-amd64", OLD))
+        .addVersion(version(2, "sha256:old-arm64", OLD))
+        .addVersion(version(11, "sha256:att", RECENT));
+      if (indexCreatedAt !== null) {
+        fake.addVersion(version(12, "sha256:young-index", indexCreatedAt, ["1.0"]));
+      }
+      return fake;
+    }
+    const policy: PlanPolicy = { retention: noRetention, keepDays: 30 };
+
+    it("keeps the children of a young tagged index even when their own version rows are old", async () => {
+      const result = await planPackage(options(world(RECENT), policy));
+
+      expect(result).toEqual({ status: "nothing-to-do" });
+    });
+
+    it("keeps the children of a tagged root that has no version row (age unknown counts as young)", async () => {
+      const result = await planPackage(options(world(null), policy));
+
+      expect(result).toEqual({ status: "nothing-to-do" });
+    });
+
+    it("still retires an OLD index with its children as one group, index first", async () => {
+      const result = await planPackage(options(world(OLD), policy));
+
+      expect(result.status).toBe("planned");
+      if (result.status !== "planned") return;
+      // The attestation row is RECENT, so it survives by age; the index and
+      // its two old platform children go together, index first.
+      expect(result.deleteCount).toBe(3);
+      expect(result.groups).toHaveLength(1);
+      expect(result.groups[0]?.root).toBe(digest("sha256:young-index"));
+      expect(result.groups[0]?.members[0]).toBe(digest("sha256:young-index"));
+      expect(result.groups[0]?.members).toHaveLength(3);
+    });
+  });
+
+  it("property: over random small manifest DAGs, no tagged manifest outside DELETE has a descendant in DELETE", async () => {
+    // Deterministic LCG so a failure reproduces from the printed seed.
+    for (let seed = 1; seed <= 300; seed++) {
+      let state = seed;
+      const rand = (n: number): number => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return state % n;
+      };
+      const nodeCount = 3 + rand(6);
+      const names = Array.from({ length: nodeCount }, (_, i) => `sha256:n${i}`);
+      const fake = new FakeGhcr();
+      const childrenOf = new Map<string, string[]>();
+      for (const [i, name] of names.entries()) {
+        // Edges only point to higher indexes: a DAG by construction.
+        const kids = names.slice(i + 1).filter(() => rand(3) === 0);
+        childrenOf.set(name, kids);
+        fake.setManifest(digest(name), { children: kids.map((k) => ({ digest: k })) });
+        // Some digests have no version row at all (unknown age).
+        if (rand(8) !== 0) {
+          fake.addVersion(version(i + 1, name, rand(2) === 0 ? OLD : RECENT));
+        }
+      }
+      const tagged = new Set<string>();
+      for (const [i, name] of names.entries()) {
+        if (rand(3) === 0) {
+          fake.setTag(tag(`${1 + rand(3)}.${i}`), digest(name));
+          tagged.add(name);
+        }
+      }
+      const policy: PlanPolicy = {
+        retention: { keepMajors: rand(3), keepMinors: rand(3), keepPatches: rand(3) },
+        keepDays: 30,
+      };
+
+      const result = await planPackage(options(fake, policy));
+      const deleted = new Set<string>(
+        result.status === "planned" ? result.groups.flatMap((g) => g.members) : [],
+      );
+      const descendants = (name: string): string[] =>
+        (childrenOf.get(name) ?? []).flatMap((k) => [k, ...descendants(k)]);
+      for (const root of tagged) {
+        if (deleted.has(root)) continue;
+        const lost = descendants(root).filter((d) => deleted.has(d));
+        expect(lost, `seed ${seed}: tagged ${root} survives but loses ${lost.join(",")}`).toEqual(
+          [],
+        );
+      }
+    }
+  });
+
   describe("deleteBrokenRoots", () => {
     // Mirrors the "partially unresolvable index" fixture above (a proven
     // 404 on a keep-root's only child) but exercises the opt-in

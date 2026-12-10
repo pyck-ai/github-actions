@@ -16,9 +16,9 @@ export interface LiveRoot {
  *
  * This is the WHOLE age-independent half of retention. Age lives entirely
  * in `plan.ts`'s `PlanPolicy.keepDays`, applied to every version
- * regardless of tags: that is what makes "any version younger than
- * `keepDays` is never deleted" an independent guarantee rather than
- * something this policy has to also express. Unversioned tags (`latest`,
+ * regardless of tags: no version row younger than `keepDays` is deleted,
+ * and a young tagged root keeps its children (both in `plan.ts`), so
+ * this policy does not have to express age. Unversioned tags (`latest`,
  * `alpine`, `debian-trixie`, every `buildcache` tag) need no field here
  * at all; they are always-retained singleton kinds by construction (see
  * `tag-kind.ts`'s module doc).

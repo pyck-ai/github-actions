@@ -195,9 +195,9 @@ export function parsePlan(raw: unknown): Plan {
  * the same package. The planning core's own construction
  * (`buildDeletionGroups`'s shared `visited` set) already guarantees this
  * for a plan built in the same process, but the persisted `Plan` schema
- * intentionally does not carry the full `reachable`/`edges` data
+ * intentionally does not carry the full `edges` data
  * `assertNoSurvivingParent` (`deletion-group.ts`) needs to re-verify the
- * stronger "no surviving KEPT parent" property, that property was
+ * stronger "no surviving parent" property, that property was
  * already checked once, in-process, before this plan was ever persisted
  * (see `plan.ts`'s call to `assertNoSurvivingParent`). This check is the
  * defense-in-depth re-verification available from the persisted shape

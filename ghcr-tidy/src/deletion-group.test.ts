@@ -238,27 +238,33 @@ describe("buildDeletionGroups", () => {
 });
 
 describe("assertNoSurvivingParent", () => {
-  it("does not throw when no reachable parent references a deleted digest", () => {
+  it("does not throw when no surviving parent references a deleted digest", () => {
     const deleteSet = new Set([digest("sha256:dead")]);
-    const reachable = new Set([digest("sha256:alive")]);
     const edges = new Map([[digest("sha256:alive"), [digest("sha256:other")]]]);
 
-    expect(() => assertNoSurvivingParent(deleteSet, reachable, edges)).not.toThrow();
+    expect(() => assertNoSurvivingParent(deleteSet, edges)).not.toThrow();
   });
 
-  it("throws when a reachable parent still references a digest in DELETE", () => {
+  it("throws when a surviving parent still references a digest in DELETE", () => {
     const deleteSet = new Set([digest("sha256:child")]);
-    const reachable = new Set([digest("sha256:parent")]);
     const edges = new Map([[digest("sha256:parent"), [digest("sha256:child")]]]);
 
-    expect(() => assertNoSurvivingParent(deleteSet, reachable, edges)).toThrow(/integrity/);
+    expect(() => assertNoSurvivingParent(deleteSet, edges)).toThrow(/integrity/);
   });
 
-  it("ignores edges from a parent that is not itself reachable", () => {
-    const deleteSet = new Set([digest("sha256:child")]);
-    const reachable = new Set<ReturnType<typeof digest>>();
+  it("throws for a parent in neither set (kept by age, not by a keep-root) whose child is in DELETE", () => {
+    // Edge P -> C, C in DELETE, P in neither DELETE nor any reachable set:
+    // exactly the hollow-tag shape of baseimages#435.
+    const deleteSet = new Set([digest("sha256:c"), digest("sha256:other")]);
+    const edges = new Map([[digest("sha256:p"), [digest("sha256:c")]]]);
+
+    expect(() => assertNoSurvivingParent(deleteSet, edges)).toThrow(/integrity/);
+  });
+
+  it("ignores edges from a parent that is itself in DELETE", () => {
+    const deleteSet = new Set([digest("sha256:parent"), digest("sha256:child")]);
     const edges = new Map([[digest("sha256:parent"), [digest("sha256:child")]]]);
 
-    expect(() => assertNoSurvivingParent(deleteSet, reachable, edges)).not.toThrow();
+    expect(() => assertNoSurvivingParent(deleteSet, edges)).not.toThrow();
   });
 });
