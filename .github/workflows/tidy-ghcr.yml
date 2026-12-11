@@ -167,9 +167,14 @@ jobs:
       # expressions, so `||` treats it exactly like "unset". Each
       # expression below tests `github.event_name == 'schedule'` directly
       # instead of ever treating an empty/false input as "use the
-      # default"; only a genuine `schedule` run gets the hardcoded
-      # schedule defaults, and only a real dispatch input is trusted
-      # otherwise.
+      # default"; only a genuine `schedule` run gets the schedule
+      # defaults, and only a real dispatch input is trusted otherwise.
+      # The budget is the exception: a caller's `with: budget` does
+      # arrive on a schedule run (the same way `baseline` does, which the
+      # Apply step reads unconditionally), so a scheduled run uses it and
+      # falls back to 200 only when the caller passes none. A fixed 200
+      # could not keep up with a registry that gains more versions a day
+      # than that.
       #
       # `delete-broken-roots` follows the SAME pattern but with the
       # opposite schedule default: a `schedule` run is forced to `false`
@@ -179,7 +184,7 @@ jobs:
       - name: Resolve effective apply/budget/delete-broken-roots
         id: effective
         env:
-          BUDGET: ${{ (github.event_name == 'schedule' && 200) || inputs.budget }}
+          BUDGET: ${{ (github.event_name == 'schedule' && (inputs.budget || '200')) || inputs.budget }}
         run: |
           {
             echo "apply=${{ github.event_name == 'schedule' || inputs.apply == true }}"
