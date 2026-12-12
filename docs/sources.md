@@ -20,6 +20,12 @@ here is a reviewed pull request.
 
 ## Evidence
 
+### [.github/secret_scanning.yml](../.github/secret_scanning.yml)
+
+| Rule                                                                         | Source                                                                                                                                                                                                                                 | Quote                                                                                                                                                                                         | Read on    |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `paths-ignore` in `.github/secret_scanning.yml` closes alerts in those paths | [GitHub Docs, Excluding folders and files from secret scanning](https://docs.github.com/en/code-security/secret-scanning/using-advanced-secret-scanning-and-push-protection-features/excluding-folders-and-files-from-secret-scanning) | "You can configure a `secret_scanning.yml` file to automatically close alerts found in specific directories from secret scanning, and exclude these directories included in push protection." | 2026-12-12 |
+
 ### [signed-commit/README.md](../signed-commit/README.md)
 
 | Rule                                                                                                     | Source                                                                                                                                                                   | Quote                                                                                                                                                                                                                                                     | Read on    |
