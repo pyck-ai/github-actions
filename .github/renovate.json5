@@ -123,6 +123,7 @@
           "branch-tidy/dist/**",
           "run-tidy/dist/**",
           "cache-tidy/dist/**",
+          "setup-buildx/dist/**",
         ],
         executionMode: "branch",
         // Renovate provisions the toolchain; the hook never installs anything

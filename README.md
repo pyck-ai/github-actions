@@ -18,7 +18,7 @@ Shared CI workflows and actions for the pyck-ai repositories.
 
 Every pyck-ai repository that builds images, tidies its GitHub history or cleans up GHCR needs the same pipeline steps. Kept in one place, a fix reaches every repository by bumping one pinned reference instead of by editing copies.
 
-Consumers call the reusable workflows and actions by commit SHA. The workflows are YAML; `ghcr-tidy`, `branch-tidy`, `run-tidy` and `cache-tidy` are bundled TypeScript actions, and the other actions are plain bash or JavaScript.
+Consumers call the reusable workflows and actions by commit SHA. The workflows are YAML; `ghcr-tidy`, `branch-tidy`, `run-tidy`, `cache-tidy` and `setup-buildx` are bundled TypeScript actions, and the other actions are plain bash or JavaScript.
 
 Out of the box, github-actions includes:
 
@@ -37,6 +37,7 @@ Out of the box, github-actions includes:
 - **`signed-commit`**: commits the staged changes to a branch through the GraphQL API, so GitHub signs the commit for the GitHub App that owns the token, and fails with `stale=true` when the branch moved since the checkout. See [signed-commit/README.md](./signed-commit/README.md).
 - **`s3-cache`**: a drop-in for `actions/cache` that stores the cache on the in-cluster S3 server instead of GitHub's cache service, with the bucket and credentials from the runner pool. See [s3-cache/README.md](./s3-cache/README.md).
 - **`setup-go`**: sets up Go, its build and module caches (through `s3-cache`) and its module proxy in one step; installs Go only when the runner's is older than `go.mod` asks for, and falls back to `actions/setup-go` off the pyck runners. See [setup-go/README.md](./setup-go/README.md).
+- **`setup-buildx`**: gives a job a buildx builder on any runner; reports the builder the pyck runner image provides and creates nothing there, and otherwise sets one up the way `docker/setup-buildx-action` does with its defaults. See [setup-buildx/README.md](./setup-buildx/README.md).
 - **`zizmor`**: installs a pinned zizmor and runs the caller's `task zizmor` to scan workflows and actions for security problems. See [zizmor/README.md](./zizmor/README.md).
 - **`gitleaks`**: installs a pinned gitleaks CLI and runs the caller's `task gitleaks` to scan git history for secrets. See [gitleaks/README.md](./gitleaks/README.md).
 
@@ -58,15 +59,15 @@ Work on this repository:
 ```sh
 npm ci             # install dependencies
 task ci            # run every check CI runs (also needs zizmor, ghalint and gitleaks on PATH)
-task generate      # rebuild ghcr-tidy/dist/, branch-tidy/dist/, run-tidy/dist/ and cache-tidy/dist/ (committed) after changing their src/
+task generate      # rebuild ghcr-tidy/dist/, branch-tidy/dist/, run-tidy/dist/, cache-tidy/dist/ and setup-buildx/dist/ (committed) after changing their src/
 ```
 
-Prerequisites: Node.js 22 or later (`engines` in [package.json](./package.json); CI runs 24), npm, [go-task](https://taskfile.dev), [zizmor](https://docs.zizmor.sh), [ghalint](https://github.com/suzuki-shunsuke/ghalint) and [gitleaks](https://github.com/gitleaks/gitleaks) (versions in [zizmor/action.yml](./zizmor/action.yml) and [gitleaks/action.yml](./gitleaks/action.yml); CI takes ghalint from the runner image, version in pyck-ai/baseimages `buildargs.conf`). `task check` runs the Node checks alone. Run `task --list` for every other command. For the inputs and behaviour of one action, see the README in its directory: [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md).
+Prerequisites: Node.js 22 or later (`engines` in [package.json](./package.json); CI runs 24), npm, [go-task](https://taskfile.dev), [zizmor](https://docs.zizmor.sh), [ghalint](https://github.com/suzuki-shunsuke/ghalint) and [gitleaks](https://github.com/gitleaks/gitleaks) (versions in [zizmor/action.yml](./zizmor/action.yml) and [gitleaks/action.yml](./gitleaks/action.yml); CI takes ghalint from the runner image, version in pyck-ai/baseimages `buildargs.conf`). `task check` runs the Node checks alone. Run `task --list` for every other command. For the inputs and behaviour of one action, see the README in its directory: [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [setup-buildx](./setup-buildx/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md).
 
 ## Documentation
 
 - [build-image.yml](./.github/workflows/build-image.yml), [tidy-repo.yml](./.github/workflows/tidy-repo.yml), [tidy-ghcr.yml](./.github/workflows/tidy-ghcr.yml): header comments own the contract of each reusable workflow.
-- [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [gate](./gate/README.md), [signed-commit](./signed-commit/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md): inputs, behaviour and design of each action.
+- [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [gate](./gate/README.md), [signed-commit](./signed-commit/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [setup-buildx](./setup-buildx/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md): inputs, behaviour and design of each action.
 - [registry](./registry/README.md): the shared TypeScript registry core that `ghcr-tidy` and `branch-tidy` bundle.
 - [tidy-core](./tidy-core/README.md): the shared TypeScript plumbing (inputs, output, step summary, API-client factory, test fake) that `branch-tidy`, `run-tidy` and `cache-tidy` bundle.
 - [ghcr-tidy/src/cli.ts](./ghcr-tidy/src/cli.ts): `ghcr-tidy` flags and exit codes.

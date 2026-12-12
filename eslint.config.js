@@ -13,6 +13,7 @@ export default tseslint.config(
       "branch-tidy/dist/**",
       "run-tidy/dist/**",
       "cache-tidy/dist/**",
+      "setup-buildx/dist/**",
       "lib/**",
       "node_modules/**",
       "coverage/**",

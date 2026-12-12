@@ -5,6 +5,19 @@ commit it was taken from; evidence quotes the sentence a rule rests on and the d
 was read. A source that later changes its wording does not change a rule here; a change
 here is a reviewed pull request.
 
+## Adapted work
+
+| Project                                                                     | Author      | Commit                                     | Licence    | Licence file                                                          |
+| --------------------------------------------------------------------------- | ----------- | ------------------------------------------ | ---------- | --------------------------------------------------------------------- |
+| [docker/setup-buildx-action](https://github.com/docker/setup-buildx-action) | Docker Inc. | `f87e5991a6d7451dcb8d9637bfbc97413f497069` | Apache-2.0 | [setup-buildx/LICENSE.apache-2.0](../setup-buildx/LICENSE.apache-2.0) |
+| [docker/actions-toolkit](https://github.com/docker/actions-toolkit)         | Docker Inc. | npm `@docker/actions-toolkit` 0.100.0      | Apache-2.0 | bundled into `setup-buildx/dist/`, not copied                         |
+
+### [setup-buildx/src/main.ts](../setup-buildx/src/main.ts) and [setup-buildx/src/state-helper.ts](../setup-buildx/src/state-helper.ts)
+
+- The setup path (Docker info, buildx download only when missing, builder name, BuildKit image pull, `buildx create` with the default `docker-container` driver and BuildKit flags, `inspect --bootstrap`, the outputs, the post step that removes the builder) follows `src/main.ts` and `src/context.ts` of docker/setup-buildx-action, read on 2026-12-12, with every input at its default. The two files' input handling, the `append`, `endpoint`, TLS-context and debug-log paths are left out.
+- `state-helper.ts` is `src/state-helper.ts` of docker/setup-buildx-action cut down to the two values this action saves, read on 2026-12-12.
+- The detection of a builder the runner already provides is this repository's own.
+
 ## Evidence
 
 ### [signed-commit/README.md](../signed-commit/README.md)

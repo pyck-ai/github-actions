@@ -1,0 +1,17 @@
+# gitleaks reads this file from the repository root (Taskfile.yml task
+# gitleaks). It keeps every default rule and only exempts generated files.
+
+[extend]
+useDefault = true
+
+# setup-buildx/dist/index.js is the ncc bundle of setup-buildx/src and its npm
+# packages (@docker/actions-toolkit and the Azure, sigstore and @actions
+# libraries it pulls in). The generic-api-key rule matches code in it that is
+# no secret: function names such as isValidEd25519Key, an example token in a
+# doc comment, the Azure Storage emulator's published development connection
+# string and an embedded WebAssembly blob. The bundle is rebuilt on every
+# dependency update, so baseline entries would go stale; the sources it is
+# built from (src/, package-lock.json) are still scanned.
+[[allowlists]]
+description = "Generated ncc bundle of setup-buildx"
+paths = ['''^setup-buildx/dist/index\.js$''']

@@ -25,6 +25,7 @@
     "branch-tidy/src/**/*.ts",
     "run-tidy/src/**/*.ts",
     "cache-tidy/src/**/*.ts",
+    "setup-buildx/src/**/*.ts",
     "registry/**/*.ts",
     "tidy-core/**/*.ts"
   ],
@@ -35,6 +36,7 @@
     "branch-tidy/dist",
     "run-tidy/dist",
     "cache-tidy/dist",
+    "setup-buildx/dist",
     "**/*.test.ts"
   ]
 }

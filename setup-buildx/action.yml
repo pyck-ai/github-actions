@@ -1,0 +1,21 @@
+name: setup-buildx
+description: >-
+  Gives a job a buildx builder on any runner. Uses the builder the runner
+  already provides (BUILDX_BUILDER) and otherwise sets one up the way
+  docker/setup-buildx-action does with its defaults, with this action's own
+  `dist/` bundle on the runner's bundled Node. Read the README before using it.
+outputs:
+  name:
+    description: >-
+      The builder's name, for the `builder` input of docker/build-push-action
+      or `docker buildx --builder`.
+  driver:
+    description: The builder's driver.
+  platforms:
+    description: The platforms of the builder's nodes, comma separated.
+  nodes:
+    description: The builder's nodes as JSON.
+runs:
+  using: node24
+  main: dist/index.js
+  post: dist/index.js

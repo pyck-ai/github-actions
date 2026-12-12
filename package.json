@@ -12,19 +12,22 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "bundle": "npm run bundle:ghcr-tidy && npm run bundle:branch-tidy && npm run bundle:run-tidy && npm run bundle:cache-tidy && npm run bundle:prune",
+    "bundle": "npm run bundle:ghcr-tidy && npm run bundle:branch-tidy && npm run bundle:run-tidy && npm run bundle:cache-tidy && npm run bundle:setup-buildx && npm run bundle:prune",
     "bundle:ghcr-tidy": "ncc build ghcr-tidy/src/cli.ts -o ghcr-tidy/dist",
     "bundle:branch-tidy": "ncc build branch-tidy/src/index.ts -o branch-tidy/dist",
     "bundle:run-tidy": "ncc build run-tidy/src/index.ts -o run-tidy/dist",
     "bundle:cache-tidy": "ncc build cache-tidy/src/index.ts -o cache-tidy/dist",
+    "bundle:setup-buildx": "ncc build setup-buildx/src/index.ts -m -o setup-buildx/dist",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "bundle:prune": "find ghcr-tidy/dist branch-tidy/dist run-tidy/dist cache-tidy/dist \\( -name '*.d.ts' -o -name '*.d.ts.map' \\) -delete"
+    "bundle:prune": "find ghcr-tidy/dist branch-tidy/dist run-tidy/dist cache-tidy/dist setup-buildx/dist \\( -name '*.d.ts' -o -name '*.d.ts.map' \\) -delete"
   },
   "dependencies": {
+    "@actions/core": "^3.0.1",
+    "@docker/actions-toolkit": "^0.100.0",
     "@octokit/core": "^7.0.0",
     "@octokit/plugin-paginate-rest": "^16.0.0",
     "@octokit/plugin-retry": "^8.0.0",
