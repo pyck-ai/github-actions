@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@actions/core": "^3.0.1",
-    "@docker/actions-toolkit": "^0.100.0",
+    "@docker/actions-toolkit": "^0.110.0",
     "@octokit/core": "^7.0.0",
     "@octokit/plugin-paginate-rest": "^16.0.0",
     "@octokit/plugin-retry": "^8.0.0",
