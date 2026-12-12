@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// docs-check: three checks on a docs folder.
+// docs-check: four checks on a docs folder.
 //
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript
 // action on the runner's bundled Node and locally as
-//   node docs-check/check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>]
+//   node docs-check/check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>]
+// run from the root of the repository (self-links resolves paths against it).
 // The checks (the first two adapted from pyck-ai/docs-poc at 9ec8c73, directory mode):
 //   headings          sentence case for every heading, the frontmatter `title` and the link texts of SUMMARY.md
 //   guideline-links   no link to pyck-ai/guidelines
+//   self-links        no github.com URL of a file or folder of the repository itself: a relative link instead
 //   markdownlint      markdownlint-cli2 on the folder's Markdown, through the first of: `bunx` on PATH,
 //                     the npx bundled with the Node running this script, `npx` on PATH (see lintCommand)
-// All three read the same files: the folder's *.md, skipping dot entries, symlinks and folders named `internal`.
+// All four read the same files: the folder's *.md, skipping dot entries, symlinks and folders named `internal`.
 // Exit 0 when nothing is found, 1 when a check finds something, 2 for a bad path or option.
 
 import { spawnSync } from "node:child_process";
@@ -22,7 +24,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MARKDOWNLINT_VERSION = "0.23.1";
@@ -185,6 +187,79 @@ function checkGuidelineLinks(dir, files) {
   );
 }
 
+// ---------------------------------------------------------------- self links
+
+/**
+ * The repository the docs live in, as "owner/name": GITHUB_REPOSITORY in GitHub Actions, else --repo, else the
+ * `origin` remote of the checkout at `cwd`. null when none of them names one.
+ */
+function repositoryOf(opts, env, cwd) {
+  if (opts.repo) return opts.repo;
+  if (env.GITHUB_REPOSITORY) return env.GITHUB_REPOSITORY;
+  const res = spawnSync("git", ["-C", cwd, "remote", "get-url", "origin"], { encoding: "utf8" });
+  const m =
+    res.status === 0 && res.stdout.trim().match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
+  return m ? m[1] : null;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The links of one Markdown file to a file or folder of its own repository: [{ line, url, rel }], `rel` the relative
+ * link to write instead. Fenced and inline code are skipped: a URL there is an example, not a link. A blob URL always
+ * names a file. A tree URL names a folder only when some split of its rest into a ref and a path is a folder of the
+ * repository at `root`, so a link to a branch (tree/u/someone/topic) stays. The ref may contain "/", so for the path
+ * the first split that exists is taken, else the one after the first segment.
+ */
+export function selfLinks(md, { repo, file, root }) {
+  const url = new RegExp(
+    `https?://github\\.com/${escapeRe(repo)}(?![\\w.-])/(blob|tree)/([^\\s)"'<>\`#?]+)(?:\\?[^\\s)"'<>\`#]*)?(#[^\\s)"'<>\`]*)?`,
+    "gi",
+  );
+  const out = [];
+  let fence = null;
+  md.split(/\r?\n/).forEach((text, n) => {
+    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      return;
+    }
+    if (fence) return;
+    const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
+    for (const m of plain.matchAll(url)) {
+      const [, kind, rest, anchor = ""] = m;
+      const segments = rest.replace(/\/$/, "").split("/");
+      const splits = [];
+      for (let k = 1; k < segments.length; k++) splits.push(segments.slice(k).join("/"));
+      const isKind = (p) => {
+        const st = statSync(join(root, p), { throwIfNoEntry: false });
+        return kind.toLowerCase() === "blob" ? st?.isFile() : st?.isDirectory();
+      };
+      const target = splits.find(isKind);
+      if (kind.toLowerCase() === "tree" && target === undefined) continue;
+      const path = target ?? splits[0];
+      if (path === undefined) continue;
+      const from = dirname(file);
+      let rel = relative(from, path).split(sep).join("/") || ".";
+      if (kind.toLowerCase() === "tree") rel += "/";
+      out.push({ line: n + 1, url: m[0], rel: rel + anchor });
+    }
+  });
+  return out;
+}
+
+function checkSelfLinks(dir, files, repo, root) {
+  const prefix = relative(root, dir);
+  return files.flatMap((file) =>
+    selfLinks(readFileSync(join(dir, file), "utf8"), {
+      repo,
+      file: join(prefix, file),
+      root,
+    }).map((h) => `${file}:${h.line}: ${h.url}  (write: ${h.rel})`),
+  );
+}
+
 // -------------------------------------------------------------- markdownlint
 
 // `<file>:<line>[:<column>] error <rule> <description>`, on stderr.
@@ -281,15 +356,19 @@ function parseArgs(argv, env, log, error) {
       path: env.INPUT_PATH || "docs",
       extraWords: env["INPUT_EXTRA-WORDS"] || "",
       markdownlintConfig: env["INPUT_MARKDOWNLINT-CONFIG"] || "",
+      repo: "",
     };
   }
-  const opts = { path: "docs", extraWords: "", markdownlintConfig: "" };
+  const opts = { path: "docs", extraWords: "", markdownlintConfig: "", repo: "" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--extra-words") opts.extraWords = argv[++i] ?? "";
     else if (a === "--markdownlint-config") opts.markdownlintConfig = argv[++i] ?? "";
+    else if (a === "--repo") opts.repo = argv[++i] ?? "";
     else if (a === "-h" || a === "--help") {
-      log("usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>]");
+      log(
+        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>]",
+      );
       return { exit: 0 };
     } else if (a.startsWith("-")) {
       error(`docs-check: unknown option ${a}`);
@@ -346,6 +425,11 @@ function run(argv, env, cwd, log, error, lint) {
     ? inputFile(cwd, opts.markdownlintConfig, "markdownlint-config file")
     : DEFAULT_CONFIG;
   const allow = parseAllow(`${readFileSync(BUNDLED_WORDS, "utf8")}\n${extra}`);
+  const repo = repositoryOf(opts, env, cwd);
+  if (!repo)
+    throw new UsageError(
+      "cannot tell the repository: no GITHUB_REPOSITORY, no --repo and no github.com origin remote",
+    );
 
   const headings = checkHeadings(dir, files, allow);
   const checks = [
@@ -362,6 +446,13 @@ function run(argv, env, cwd, log, error, lint) {
       ok: `no link to the company guidelines in ${files.length} pages`,
       bad: (n) =>
         `${n} link(s) to the company guidelines. They bind pyck contributors and employees, not customers: remove the link.`,
+    },
+    {
+      name: "self-links",
+      found: checkSelfLinks(dir, files, repo, cwd),
+      ok: `no github.com link to a file of ${repo} in ${files.length} pages`,
+      bad: (n) =>
+        `${n} github.com link(s) to a file of ${repo} itself. Write the relative link shown instead: it works when the docs are read in the repository and survives a rename; the docs site turns it into its own URL.`,
     },
     {
       name: "markdownlint",

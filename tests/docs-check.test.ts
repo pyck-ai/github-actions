@@ -55,7 +55,8 @@ async function runMain(
   const err: string[] = [];
   const status = await main({
     argv,
-    env: { GITHUB_ACTIONS: "", ...env },
+    // The repository the self-links check compares against; a fixture is not a git checkout.
+    env: { GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "pyck-ai/example", ...env },
     cwd,
     lint,
     log: (l: string) => out.push(`${l}\n`),
@@ -69,7 +70,7 @@ function spawnScript(args: string[], cwd: string): RunResult {
   const res = spawnSync("node", [script, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GITHUB_ACTIONS: "" },
+    env: { ...process.env, GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "pyck-ai/example" },
     timeout: 120_000,
   });
   return { status: res.status as number, stdout: res.stdout, stderr: res.stderr };
@@ -148,6 +149,72 @@ describe("docs-check", () => {
         expect(res.stdout).not.toContain("page.md:9");
         expect(res.stderr).toContain("docs-check guideline-links: 2 link(s)");
         expect(res.status).toBe(1);
+      });
+    });
+  });
+
+  describe("self-links", () => {
+    it("fails on a github.com URL of a file or folder of the repository, naming the relative link", async () => {
+      await withFixture("self-links", async (ws) => {
+        const res = await runMain(["docs"], ws);
+        expect(res.stdout).toContain(
+          "guide/page.md:3: https://github.com/pyck-ai/example/blob/main/docs/other.md#intro  (write: ../other.md#intro)",
+        );
+        expect(res.stdout).toContain(
+          "guide/page.md:3: https://github.com/pyck-ai/example/tree/main/docs/ref  (write: ../ref/)",
+        );
+        expect(res.stdout).toContain(
+          "guide/page.md:5: https://github.com/pyck-ai/example/blob/release/v1/docs/other.md  (write: ../other.md)",
+        );
+        // A branch link, another repository, a look-alike name, inline code and a code fence are no findings.
+        expect(res.stdout).not.toMatch(/page\.md:(7|10):/);
+        expect(res.stderr).toContain(
+          "docs-check self-links: 3 github.com link(s) to a file of pyck-ai/example itself.",
+        );
+        expect(res.status).toBe(1);
+      });
+    });
+
+    it("passes when the docs link to no file of their own repository", async () => {
+      await withFixture("self-links", async (ws) => {
+        const res = await runMain(["docs"], ws, { GITHUB_REPOSITORY: "pyck-ai/other" });
+        expect(res.stdout).toContain(
+          "docs-check self-links: no github.com link to a file of pyck-ai/other in 3 pages",
+        );
+        expect(res.status).toBe(0);
+      });
+    });
+
+    it("takes the repository from --repo before GITHUB_REPOSITORY", async () => {
+      await withFixture("self-links", async (ws) => {
+        const res = await runMain(["docs", "--repo", "pyck-ai/other"], ws);
+        expect(res.status).toBe(0);
+      });
+    });
+
+    it("takes the repository from the origin remote when nothing else names it", async () => {
+      await withFixture("self-links", async (ws) => {
+        spawnSync("git", ["init", "-q", ws]);
+        spawnSync("git", [
+          "-C",
+          ws,
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:pyck-ai/example.git",
+        ]);
+        const res = await runMain(["docs"], ws, { GITHUB_REPOSITORY: "" });
+        expect(res.stderr).toContain(
+          "docs-check self-links: 3 github.com link(s) to a file of pyck-ai/example itself.",
+        );
+      });
+    });
+
+    it("fails with a usage error when no repository can be found", async () => {
+      await withFixture("self-links", async (ws) => {
+        const res = await runMain(["docs"], ws, { GITHUB_REPOSITORY: "" });
+        expect(res.stderr).toContain("docs-check: cannot tell the repository");
+        expect(res.status).toBe(2);
       });
     });
   });

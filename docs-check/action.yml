@@ -1,7 +1,8 @@
 name: docs-check
 description: >-
-  Checks a docs folder: sentence-case headings, no links to pyck-ai/guidelines
-  and markdownlint-cli2 (pinned). Reads the folder's Markdown, skipping dot
+  Checks a docs folder: sentence-case headings, no links to pyck-ai/guidelines,
+  no github.com links to files of the repository itself and markdownlint-cli2
+  (pinned). Reads the folder's Markdown, skipping dot
   entries, symlinks and folders named `internal`. A missing folder or one with no
   Markdown file fails. Plain Node; markdownlint runs through `npx`, which needs
   network on first use. Runs locally as `node docs-check/check.mjs <path>`.
