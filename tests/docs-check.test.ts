@@ -414,6 +414,9 @@ describe("docs-check", () => {
       host("page.md:9", "a.b.pyck.ai", "pyck.ai");
       host("page.md:19", "secret-thing.pyck.cloud", "pyck.cloud");
       host("front.md:4", "front-thing.pyck.cloud", "pyck.cloud");
+      host("page.md:24", "a.b.api.pyck.ai", "pyck.ai");
+      host("page.md:24", "stock.pyck.cloud", "pyck.cloud");
+      expect(res.stdout).not.toContain("privacy: api.pyck.ai");
       expect(res.stdout).toContain("or add a public host to privacy-allow");
       expect(res.stdout).toContain("Use a placeholder, move the detail to an internal page");
     });

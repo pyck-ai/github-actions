@@ -412,7 +412,9 @@ const PUBLIC_HOSTS = [
   "_pyck.pyck.cloud",
   "debug.pyck.cloud",
 ];
-const PUBLIC_EMAILS = ["support@pyck.io"];
+const PUBLIC_EMAILS = ["support@pyck.io", "hello@pyck.ai"];
+// Error domains of our services (google.rpc.ErrorInfo): `api.pyck.ai` and one label in front of it.
+const ERROR_DOMAIN = /^(?:[a-z0-9-]+\.)?api\.pyck\.ai$/;
 // A first label that names an environment.
 const ENV_LABEL = /^(?:dev|test|staging|nonprod)$/i;
 const HOST_NAME = /(?<![\w.-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/g;
@@ -505,7 +507,7 @@ export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
       const name = m[0].toLowerCase();
       // A name ending in .localhost is no host of ours, so it never matches OWN_DOMAIN.
       const own = OWN_DOMAIN.exec(name);
-      if (!own || name === own[1] || allow.hosts.has(name)) continue;
+      if (!own || name === own[1] || allow.hosts.has(name) || ERROR_DOMAIN.test(name)) continue;
       const env = ENV_LABEL.test(name.split(".")[0])
         ? `; a ${name.split(".")[0]}. sub-domain names an environment`
         : "";

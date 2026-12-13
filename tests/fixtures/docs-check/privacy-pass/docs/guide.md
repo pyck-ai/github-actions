@@ -11,7 +11,10 @@ Debug with debug.pyck.cloud or _pyck.pyck.cloud. Hosts are case-insensitive:
 DOCS.PYCK.CLOUD.
 
 Pyck is reachable at pyck.cloud, pyck.dev, pyck.ai and pyck.io. Write to
-support@pyck.io or to user@example.com.
+support@pyck.io, hello@pyck.ai or to user@example.com.
+
+Error domains of our services: api.pyck.ai, stock.api.pyck.ai and
+Management.API.pyck.ai.
 
 ```sh
 curl http://api.localhost:8080/health

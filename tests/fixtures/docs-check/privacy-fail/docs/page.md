@@ -20,3 +20,5 @@ curl https://secret-thing.pyck.cloud/api
 ```
 
 The widget-secret and gizmo-42 are private, Widget-Secret too.
+
+Error domains take one label only: a.b.api.pyck.ai and stock.pyck.cloud fail.
