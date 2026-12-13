@@ -427,10 +427,10 @@ const ENV_PATTERNS = [
   },
   { re: /(?<![\w-])[\w-]*nonprod[\w-]*/gi, what: "environment name pattern *nonprod*" },
   {
-    re: /(?<![\w-])eu-central-[A-Za-z0-9-]*[A-Za-z0-9]/gi,
-    what: "cluster or region name pattern eu-central-*",
+    // Lowercase only: "EU-wide" is prose. Cloud region codes such as eu-west-1 are no cluster names.
+    re: /(?<![\w-])eu-(?!(?:north|south|east|west|central)-\d+(?![\w-]))[a-z0-9-]*[a-z0-9](?![\w-])/g,
+    what: "cluster or region name pattern eu-*",
   },
-  { re: /(?<![\w-])eu-sample-hub(?![\w-])/gi, what: "cluster name pattern eu-sample-hub" },
 ];
 
 /**

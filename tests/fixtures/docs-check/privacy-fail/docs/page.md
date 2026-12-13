@@ -10,7 +10,7 @@ See [the console](https://Admin.Secret-Thing.PYCK.io/login?x=1) and a.b.pyck.ai.
 Staging lives at dev.pyck.dev and sample-env.pyck.cloud.
 The cluster pyck-dev-sample runs pyck-prod-sample and Pyck-Nonprod.
 Also pyck-test-alpha, pyck-demo-sample and pyck-staging-foo.
-Region eu-central-foo, node eu-central-2-bar, control plane eu-sample-hub.
+Region eu-central-sample, node eu-sample, control plane eu-sample-admin; eu-west-1, eu-central-1 and EU-wide pass.
 The box lab-nonprod-1 is ours.
 Mail boss@pyck.cloud or Ops@Pyck.IO but not support@pyck.io.
 Code blocks count too:

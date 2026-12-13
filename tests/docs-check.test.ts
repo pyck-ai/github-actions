@@ -455,13 +455,16 @@ describe("docs-check", () => {
         "page.md:12: privacy: pyck-test-alpha (",
         "page.md:12: privacy: pyck-demo-sample (",
         "page.md:12: privacy: pyck-staging-foo (",
-        "page.md:13: privacy: eu-central-foo (cluster or region name pattern eu-central-*",
-        "page.md:13: privacy: eu-central-2-bar (",
-        "page.md:13: privacy: eu-sample-hub (cluster name pattern eu-sample-hub",
+        "page.md:13: privacy: eu-central-sample (cluster or region name pattern eu-*",
+        "page.md:13: privacy: eu-sample (",
+        "page.md:13: privacy: eu-sample-admin (",
         "page.md:14: privacy: lab-nonprod-1 (environment name pattern *nonprod*",
       ]) {
         expect(res.stdout).toContain(m);
       }
+      expect(res.stdout).not.toContain("privacy: eu-west-1");
+      expect(res.stdout).not.toContain("privacy: eu-central-1");
+      expect(res.stdout).not.toContain("privacy: EU-wide");
       expect(res.stdout).toContain("Use a placeholder, move the detail to an internal page");
     });
 
