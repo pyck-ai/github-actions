@@ -2,4 +2,4 @@
 access: public
 ---
 
-# Hidden
+# Nested public page

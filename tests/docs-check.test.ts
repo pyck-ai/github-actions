@@ -27,7 +27,8 @@ function copyTree(src: string, dest: string): void {
   mkdirSync(dest, { recursive: true });
   for (const e of readdirSync(src, { withFileTypes: true })) {
     if (e.isDirectory()) copyTree(join(src, e.name), join(dest, e.name));
-    else copyFileSync(join(src, e.name), join(dest, e.name));
+    // AGENTS.md fixtures are stored as AGENTS.md.fixture, so no agent loads them as instructions.
+    else copyFileSync(join(src, e.name), join(dest, e.name.replace(/\.fixture$/, "")));
   }
 }
 
@@ -230,25 +231,43 @@ describe("docs-check", () => {
   });
 
   describe("access", () => {
-    // The access fixtures hold a `docs/` folder with `docs/public` below it (access-same: `content/` for both).
+    // The access fixtures hold a `docs/` folder: public by default, pages below any folder named `internal` internal.
     const access = (fixture: string, extra: string[] = [], path = "docs") =>
       withFixture(fixture, (ws) =>
         runMain([path, "--docs-root", "docs", ...extra], ws, {}, () => []),
       );
 
-    it("passes when public pages say public and the others internal, SUMMARY.md exempt", async () => {
+    it("passes when public pages say public and pages below internal/ say internal, SUMMARY.md exempt", async () => {
       const res = await access("access-pass");
-      expect(res.stdout).toContain("docs-check access: 4 pages, 2 public, 2 internal, no finding");
+      expect(res.stdout).toContain("docs-check access: 6 pages, 3 public, 3 internal, no finding");
       expect(res.stderr).toBe("");
+      expect(res.status).toBe(0);
     });
 
-    it("reads folders named internal, outside the public folder too", async () => {
+    it("reads folders named internal, nested ones too", async () => {
       const res = await access("access-pass");
-      // docs/internal/notes.md is counted: 2 pages are internal (adr/x.md and internal/notes.md).
-      expect(res.stdout).toContain("2 internal");
+      // docs/internal/README.md, docs/internal/adr/x.md and docs/x/internal/y.md are the 3 internal pages.
+      expect(res.stdout).toContain("3 internal");
     });
 
-    it("fails below public-path on a missing key, no front matter and internal", async () => {
+    it("skips AGENTS.md and CLAUDE.md: no access key needed, no other check reads them", async () => {
+      await withFixture("access-pass", async (ws) => {
+        // Neither file has front matter, and AGENTS.md has a Title Case heading.
+        copyFileSync(join(ws, "docs", "AGENTS.md"), join(ws, "docs", "CLAUDE.md"));
+        const seen: string[][] = [];
+        const res = await runMain(["docs", "--docs-root", "docs"], ws, {}, ({ files }) => {
+          seen.push(files);
+          return [];
+        });
+        expect(seen[0]).not.toContain("AGENTS.md");
+        expect(seen[0]).not.toContain("CLAUDE.md");
+        expect(res.stdout).toContain("6 pages, 3 public, 3 internal");
+        expect(res.stdout).not.toContain("AGENTS.md");
+        expect(res.status).toBe(0);
+      });
+    });
+
+    it("fails on a missing key and no front matter, outside and below internal/", async () => {
       const res = await access("access-fail");
       expect(res.stdout).toContain(
         'missing.md:1: access: missing (write "access: public" in the front matter)',
@@ -257,8 +276,29 @@ describe("docs-check", () => {
         'nofront.md:1: access: missing (write "access: public" in the front matter)',
       );
       expect(res.stdout).toContain(
-        'internal-page.md:3: access: internal below docs/public (move the page out of docs/public, or write "access: public")',
+        'internal/nokey.md:1: access: missing (write "access: internal" in the front matter)',
       );
+      expect(res.stdout).toContain(
+        'internal/nofront.md:1: access: missing (write "access: internal" in the front matter)',
+      );
+    });
+
+    it("fails on access: internal outside an internal/ folder", async () => {
+      const res = await access("access-fail");
+      expect(res.stdout).toContain(
+        'says-internal.md:2: access: internal outside an internal/ folder, so it is published (move the page into an internal/ folder, or write "access: public")',
+      );
+    });
+
+    it("fails on access: public below internal/, nested folders too", async () => {
+      const res = await access("access-fail");
+      expect(res.stdout).toContain(
+        'internal/says-public.md:2: access: public below an internal/ folder, so it is not published (move the page out of internal/, or write "access: internal")',
+      );
+      expect(res.stdout).toContain(
+        'x/internal/deep.md:2: access: public below an internal/ folder, so it is not published (move the page out of internal/, or write "access: internal")',
+      );
+      expect(res.stdout).not.toMatch(/^internal\/x\.md:/m);
     });
 
     it("fails on a malformed key: capital letter, quotes, wrong value, twice", async () => {
@@ -273,61 +313,29 @@ describe("docs-check", () => {
       );
     });
 
-    it("fails on a file in a folder named internal below public-path", async () => {
+    it("fails on a link from a public page to an internal page", async () => {
       const res = await access("access-fail");
       expect(res.stdout).toContain(
-        "internal/hidden.md:1: access: internal folder below docs/public (move it out of docs/public)",
-      );
-    });
-
-    it("fails outside public-path on access: public and on a missing key", async () => {
-      const res = await access("access-fail");
-      expect(res.stdout).toContain(
-        'adr/says-public.md:2: access: public but outside docs/public, so it is not published (move the page into docs/public, or write "access: internal")',
+        "links.md:7: access: link to internal/x.md, an internal page (not published; write plain text instead)",
       );
       expect(res.stdout).toContain(
-        'adr/nokey.md:1: access: missing (write "access: internal" in the front matter)',
-      );
-      expect(res.stdout).toContain(
-        'nofront.md:1: access: missing (write "access: internal" in the front matter)',
-      );
-      expect(res.stdout).toContain(
-        'internal/deep.md:2: access: public but outside docs/public, so it is not published (move the page into docs/public, or write "access: internal")',
-      );
-      expect(res.stdout).not.toMatch(/^adr\/x\.md:/m);
-    });
-
-    it("fails on a link from a public page to a file outside public-path", async () => {
-      const res = await access("access-fail");
-      expect(res.stdout).toContain(
-        "links.md:7: access: link to ../adr/x.md, a page outside docs/public (not published)",
-      );
-      expect(res.stdout).toContain(
-        "links.md:7: access: link to ../adr/pic.png, a page outside docs/public (not published)",
+        "links.md:7: access: link to internal/pic.png, an internal page (not published; write plain text instead)",
       );
       // A link to nothing and a link to a folder are no findings.
       expect(res.stdout).not.toContain("gone.md");
       expect(res.stdout).not.toMatch(/links\.md:9/);
     });
 
-    it("skips absolute URLs, anchor-only links, code, and links of internal pages", async () => {
+    it("lets internal pages link to public ones, and skips absolute URLs, anchors and code", async () => {
+      // access-pass: internal/README.md and x/internal/y.md link to public pages; guide.md names an internal page in code.
       const res = await access("access-pass");
-      expect(res.stdout).not.toContain("a page outside");
+      expect(res.stdout).not.toContain("an internal page");
       expect(res.status).toBe(0);
     });
 
     it("reports the count and exits 1", async () => {
       const res = await access("access-fail");
-      expect(res.stderr).toMatch(/docs-check access: 14 finding\(s\)\. Every page below docs/);
-      expect(res.status).toBe(1);
-    });
-
-    it("runs without a public folder: only the outside rule applies", async () => {
-      const res = await access("access-nopublic");
-      expect(res.stdout).toContain(
-        'b.md:2: access: public but outside docs/public, so it is not published (move the page into docs/public, or write "access: internal")',
-      );
-      expect(res.stdout).not.toContain("a.md");
+      expect(res.stderr).toMatch(/docs-check access: 13 finding\(s\)\. Every page below docs/);
       expect(res.status).toBe(1);
     });
 
@@ -339,40 +347,24 @@ describe("docs-check", () => {
       expect(res.status).toBe(0);
     });
 
-    it("lets public-path equal docs-root: every page must be public", async () => {
-      const res = await withFixture("access-same", (ws) =>
-        runMain(["content", "--public-path", "content", "--docs-root", "content"], ws),
-      );
-      expect(res.stdout).toContain(
-        'draft.md:2: access: internal below content (move the page out of content, or write "access: public")',
-      );
-      expect(res.stdout).toContain(
-        "agents/internal/brief.md:1: access: internal folder below content",
-      );
-      expect(res.stdout).toContain(
-        'agents/internal/brief.md:2: access: internal below content (move the page out of content, or write "access: public")',
-      );
-      expect(res.stdout).not.toContain("home.md");
-      expect(res.status).toBe(1);
+    it("rejects the removed --public-path option", async () => {
+      const res = await access("access-pass", ["--public-path", "docs"]);
+      expect(res.stderr).toContain("docs-check: unknown option --public-path");
+      expect(res.status).toBe(2);
     });
 
-    it("takes the inputs in GitHub Actions", async () => {
-      const res = await withFixture("access-same", (ws) =>
-        runMain([], ws, {
-          GITHUB_ACTIONS: "true",
-          INPUT_PATH: "content",
-          "INPUT_PUBLIC-PATH": "content",
-          "INPUT_DOCS-ROOT": "content",
-        }),
+    it("takes docs-root from the input in GitHub Actions", async () => {
+      const res = await withFixture("access-fail", (ws) =>
+        runMain([], ws, { GITHUB_ACTIONS: "true", INPUT_PATH: "docs", "INPUT_DOCS-ROOT": "docs" }),
       );
-      expect(res.stdout).toContain("draft.md:2: access: internal below content");
+      expect(res.stdout).toContain("says-internal.md:2: access: internal outside an internal/");
     });
 
-    it("defaults public-path to docs/public and docs-root to docs", async () => {
+    it("defaults docs-root to docs", async () => {
       const res = await withFixture("access-pass", (ws) =>
         runMain([], ws, { GITHUB_ACTIONS: "true", INPUT_PATH: "docs", "INPUT_DOCS-ROOT": "" }),
       );
-      expect(res.stdout).toContain("docs-check access: 4 pages, 2 public, 2 internal, no finding");
+      expect(res.stdout).toContain("docs-check access: 6 pages, 3 public, 3 internal, no finding");
     });
   });
 

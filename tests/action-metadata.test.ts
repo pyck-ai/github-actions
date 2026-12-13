@@ -54,7 +54,7 @@ describe("action metadata", () => {
     expect(expressionsOutsideRuns(doc, [], [])).toEqual([]);
   });
 
-  it("docs-check is a node24 action with its five inputs and the files it ships", () => {
+  it("docs-check is a node24 action with its four inputs and the files it ships", () => {
     const doc = parse(readFileSync(join(root, "docs-check", "action.yml"), "utf8")) as {
       inputs: Record<string, { default: string }>;
       runs: { using: string; main: string };
@@ -65,11 +65,9 @@ describe("action metadata", () => {
       "extra-words",
       "markdownlint-config",
       "path",
-      "public-path",
     ]);
     expect(doc.inputs["path"]?.default).toBe("docs");
     expect(doc.inputs["docs-root"]?.default).toBe("docs");
-    expect(doc.inputs["public-path"]?.default).toBe("docs/public");
     const shipped = readdirSync(join(root, "docs-check"));
     expect(shipped).toEqual(
       expect.arrayContaining(["heading-words.txt", "markdownlint-cli2.yaml"]),
