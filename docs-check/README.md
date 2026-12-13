@@ -7,7 +7,7 @@
 - [Rules](#rules)
 -->
 
-Checks a docs folder: sentence-case headings, no links to the company guidelines, no github.com links to files of the repository itself, markdownlint, and an `access` front matter key that keeps internal pages apart from the public ones.
+Checks a docs folder: sentence-case headings, no links to the company guidelines, no github.com links to files of the repository itself, markdownlint, an `access` front matter key that keeps internal pages apart from the public ones, and a `privacy` check that keeps private hosts, addresses and environment names out of the public pages.
 
 A plain JavaScript action (`node24`, no dependencies, no build step). The checker is [`check.mjs`](./check.mjs); its header owns the local invocation. The first two checks are adapted from [pyck-ai/docs-poc](https://github.com/pyck-ai/docs-poc) at `9ec8c73` (directory mode of `check-headings.mjs` and `check-guideline-links.mjs`). markdownlint runs `markdownlint-cli2@0.23.1` through the first of these that exists: `bunx` on `PATH`; the `npx` that ships with the Node running the action (started as `<that node> npx-cli.js`, so a `node` on `PATH` that is really bun does not matter); `npx` on `PATH`. A runner image with `bun` but no `npx` therefore works. If none starts, the error names what was tried. The action needs network access the first time it runs on a runner.
 
@@ -20,10 +20,12 @@ A plain JavaScript action (`node24`, no dependencies, no build step). The checke
     path: docs
     extra-words: .github/heading-words.txt # optional
     markdownlint-config: .markdownlint-cli2.yaml # optional
-    docs-root: docs # optional, the `access` check only
+    docs-root: docs # optional, the `access` and `privacy` checks
+    privacy-allow: .github/privacy-allow.txt # optional
+    privacy-deny: .github/privacy-deny.txt # optional
 ```
 
-Inputs (`path`, `extra-words`, `markdownlint-config`, `docs-root`) and their defaults are in [`action.yml`](./action.yml). `extra-words` is a file of proper nouns and product names that keep their capital letter in a heading, one word or phrase per line, `#` starts a comment; it adds to the list in [`heading-words.txt`](./heading-words.txt). `markdownlint-config` replaces the shipped [`markdownlint-cli2.yaml`](./markdownlint-cli2.yaml) (MD013, MD041 and MD060 off) as a whole; it does not merge with it.
+Inputs (`path`, `extra-words`, `markdownlint-config`, `docs-root`, `privacy-allow`, `privacy-deny`) and their defaults are in [`action.yml`](./action.yml). `extra-words` is a file of proper nouns and product names that keep their capital letter in a heading, one word or phrase per line, `#` starts a comment; it adds to the list in [`heading-words.txt`](./heading-words.txt). `markdownlint-config` replaces the shipped [`markdownlint-cli2.yaml`](./markdownlint-cli2.yaml) (MD013, MD041 and MD060 off) as a whole; it does not merge with it.
 
 ## Rules
 
@@ -37,11 +39,26 @@ Every finding is one line `file:line: ...`, with `file` relative to `path`. The 
 | `guideline-links` | no line links to `pyck-ai/guidelines` in any form (`github.com`, `raw.githubusercontent.com`, API, ssh, `pyck-ai.github.io/guidelines`, `~/.pyck/guidelines`); code fences are read too, because an example a reader copies is still a link. A link to another pyck-ai repository is fine                                                                                                                                                                                                                             |
 | `self-links`      | no `github.com/<owner>/<repo>/blob/...` or `.../tree/...` URL of a file or folder of the repository the docs live in; each finding names the relative link to write instead, which works when the docs are read in the repository, survives a rename, and the docs site turns into its own URL. The repository is `GITHUB_REPOSITORY` in Actions, else `--repo`, else the `origin` remote. A `tree/` URL that names no folder (a branch link) and a URL in code are no findings; a link to another repository is fine |
 | `markdownlint`    | `markdownlint-cli2` 0.23.1 with the shipped or the given config; each finding prints as `file:line: <rule> <description>`. A run that does not start, or a config it cannot read, fails with exit code 1 and the tool's message                                                                                                                                                                                                                                                                                       |
+| `privacy`         | no private host, address or environment name in a public page; see [The privacy check](#the-privacy-check)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `access`          | every page below `docs-root` says whether it is published, in its front matter; see [The access check](#the-access-check)                                                                                                                                                                                                                                                                                                                                                                                             |
+
+## The privacy check
+
+`privacy` keeps private names out of the pages docs.pyck.cloud publishes. The repository holding this action is public, so it knows only which hosts are public and what private names look like; the names themselves stay in the repository that checks its own docs (see `privacy-deny`).
+
+It reads the same pages as the first four checks: the Markdown below `docs-root` that the `access` check treats as public (not below a folder named `internal`; `AGENTS.md` and `CLAUDE.md` skipped). Every line is read: prose, code blocks, link targets and front matter. There is no inline escape; a public host goes on the allow list.
+
+- **Hosts.** Any host name under `pyck.cloud`, `pyck.dev`, `pyck.ai` or `pyck.io`, at any depth of sub-domain, in any case, also inside a URL, fails unless it is on the allow list. Built in: `docs.pyck.cloud`, `eu.pyck.cloud`, `ips.pyck.cloud`, `barcodes.pyck.cloud`, `demo.pyck.cloud`, `_pyck.pyck.cloud` and `debug.pyck.cloud`. A sub-domain such as `dev.`, `test.`, `staging.` or `nonprod.` in front of one of our domains names an environment; it is covered by this rule and the message says so. The bare domain (`pyck.cloud`, `pyck.dev`, `pyck.ai`, `pyck.io`) is the company name and always passes. A name ending in `.localhost` always passes.
+- **Addresses.** An email address at one of those domains fails unless it is on the allow list. Built in: `support@pyck.io`. Its host part is not reported a second time.
+- **Environment and cluster names.** These patterns reveal only the scheme of the names, so they live here: `pyck-` followed by `dev`, `test`, `prod`, `demo`, `nonprod` or `staging` as a name (a suffix such as `pyck-prod-sample` counts), any name that contains `nonprod`, `eu-central-` followed by anything, and `eu-sample-hub`. Plain words such as "staging", "test", "dev" or "production" are no finding: logistics pages say "staging area".
+- **`privacy-allow`.** A file of extra public hosts and addresses, one per line (a line with `@` is an address), `#` starts a comment. Entries are exact: an allowed `x.pyck.cloud` does not allow `y.x.pyck.cloud`. They add to the built-in lists.
+- **`privacy-deny`.** A file of extra private words, one per line: a word, or a regular expression between slashes (`/gizmo-\d+/`). An entry matches as a whole word (not inside a longer word or a hyphenated name), case-insensitive. Keep the file where the private names may live; do not put it in a public repository that names them. Without it only the patterns above apply.
+
+The summary line is `docs-check privacy: <pages> pages, no finding`. A finding is `file:line: privacy: <match> (<why> <fix>)`, with `file` relative to `docs-root`. The why names the rule that matched (host not on the allow list, environment name pattern, repo deny list); the fix is to write a placeholder (`example.com`, `<env>`), to move the detail to a page below `internal/`, or to add a public host to `privacy-allow`. A missing `docs-root` prints `docs-check privacy: no docs folder, nothing checked` and passes; a `privacy-allow` or `privacy-deny` that is no file, or a deny regex that does not compile, ends with exit code 2.
 
 ## The access check
 
-`access` keeps the pages that docs.pyck.cloud publishes apart from the internal ones. Docs are public by default: everything below `docs-root` (default `docs`) is published except the pages below a folder named `internal`, at any depth. Unlike the other four, the check reads every Markdown file below `docs-root`, folders named `internal` included (dot entries, symlinks and files named `AGENTS.md` or `CLAUDE.md` are still skipped).
+`access` keeps the pages that docs.pyck.cloud publishes apart from the internal ones. Docs are public by default: everything below `docs-root` (default `docs`) is published except the pages below a folder named `internal`, at any depth. Unlike the first four, the check reads every Markdown file below `docs-root`, folders named `internal` included (dot entries, symlinks and files named `AGENTS.md` or `CLAUDE.md` are still skipped).
 
 Every page below `docs-root` has the key as one top-level front matter line, written exactly `access: public` or `access: internal`: lowercase, no quotes, once. A file named `SUMMARY.md` is exempt. A file with no front matter counts as missing the key.
 

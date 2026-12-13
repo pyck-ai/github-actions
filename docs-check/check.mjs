@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// docs-check: five checks on a docs folder.
+// docs-check: six checks on a docs folder.
 //
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript
 // action on the runner's bundled Node and locally as
 //   node docs-check/check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>]
-//                             [--docs-root <dir>]
+//                             [--docs-root <dir>] [--privacy-allow <file>] [--privacy-deny <file>]
 // run from the root of the repository (self-links resolves paths against it).
 // The checks (the first two adapted from pyck-ai/docs-poc at 9ec8c73, directory mode):
 //   headings          sentence case for every heading, the frontmatter `title` and the link texts of SUMMARY.md
@@ -15,9 +15,11 @@
 //   access            docs are public by default: every page below --docs-root says `access: internal` when it sits
 //                     below a folder named `internal` and `access: public` everywhere else, and a public page has
 //                     no relative link to an internal page
+//   privacy           no private host, address or environment name in a public page (see the README)
 // The first four read the same files: the folder's *.md, skipping dot entries, symlinks, folders named `internal` and
 // files named AGENTS.md or CLAUDE.md (agent instructions, not pages).
 // access reads every *.md below --docs-root, folders named `internal` included (the other skips still apply).
+// privacy reads the pages below --docs-root that the access check treats as public: the same files as the first four.
 // Exit 0 when nothing is found, 1 when a check finds something, 2 for a bad path or option.
 
 import { spawnSync } from "node:child_process";
@@ -396,6 +398,158 @@ function checkAccess({ docsRoot }) {
   return { found, pages, publicPages };
 }
 
+// ------------------------------------------------------------------- privacy
+
+// Our domains. A host below one of them must be on the allow list; the bare domain itself passes (the company name).
+const OWN_DOMAIN = /(?:^|\.)(pyck\.(?:cloud|dev|ai|io))$/i;
+// Public hosts and addresses, lowercase. The `privacy-allow` file adds to them.
+const PUBLIC_HOSTS = [
+  "docs.pyck.cloud",
+  "eu.pyck.cloud",
+  "ips.pyck.cloud",
+  "barcodes.pyck.cloud",
+  "demo.pyck.cloud",
+  "_pyck.pyck.cloud",
+  "debug.pyck.cloud",
+];
+const PUBLIC_EMAILS = ["support@pyck.io"];
+// A first label that names an environment.
+const ENV_LABEL = /^(?:dev|test|staging|nonprod)$/i;
+const HOST_NAME = /(?<![\w.-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/g;
+const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)/g;
+// Names that reveal only the scheme of our environments and clusters, not a real one.
+const ENV_PATTERNS = [
+  {
+    re: /(?<![\w-])pyck-(?:dev|test|prod|demo|nonprod|staging)(?![A-Za-z0-9_])(?:-[A-Za-z0-9-]*[A-Za-z0-9])?/gi,
+    what: "environment name pattern pyck-<dev|test|prod|demo|nonprod|staging>",
+  },
+  { re: /(?<![\w-])[\w-]*nonprod[\w-]*/gi, what: "environment name pattern *nonprod*" },
+  {
+    re: /(?<![\w-])eu-central-[A-Za-z0-9-]*[A-Za-z0-9]/gi,
+    what: "cluster or region name pattern eu-central-*",
+  },
+  { re: /(?<![\w-])eu-sample-hub(?![\w-])/gi, what: "cluster name pattern eu-sample-hub" },
+];
+
+/**
+ * The allow lists of the privacy check: `{ hosts, emails }`, lowercase sets. Built in: PUBLIC_HOSTS and PUBLIC_EMAILS;
+ * `text` is the content of a `privacy-allow` file, one host or address per line (a line with "@" is an address),
+ * `#` starts a comment.
+ */
+export function parsePrivacyAllow(text = "") {
+  const hosts = new Set(PUBLIC_HOSTS);
+  const emails = new Set(PUBLIC_EMAILS);
+  for (const line of text.split(/\r?\n/)) {
+    const entry = line
+      .replace(/(^|\s)#.*$/, "")
+      .trim()
+      .toLowerCase();
+    if (entry) (entry.includes("@") ? emails : hosts).add(entry);
+  }
+  return { hosts, emails };
+}
+
+const escapeWord = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The deny list of the privacy check from the content of a `privacy-deny` file: one word or `/regex/` per line, `#`
+ * starts a comment. Returns [{ source, re }]; every entry matches as a whole word (not inside a longer word or
+ * hyphenated name), case-insensitive. Throws a UsageError for a regex that does not compile.
+ */
+export function parsePrivacyDeny(text = "") {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const entry = line.replace(/(^|\s)#.*$/, "").trim();
+    if (!entry) continue;
+    const isRegex = entry.length > 2 && entry.startsWith("/") && entry.endsWith("/");
+    const body = isRegex ? entry.slice(1, -1) : escapeWord(entry);
+    try {
+      out.push({ source: entry, re: new RegExp(`(?<![\\w-])(?:${body})(?![\\w-])`, "gi") });
+    } catch (err) {
+      throw new UsageError(`privacy-deny entry ${entry} is not a regex: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+const PLACEHOLDER_FIX = "Use a placeholder, move the detail to an internal page";
+
+/**
+ * The private names in one Markdown file, every line read (code, links and front matter included):
+ * [{ line, match, why }]. `allow` is parsePrivacyAllow's result, `deny` parsePrivacyDeny's.
+ */
+export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
+  const out = [];
+  md.split(/\r?\n/).forEach((original, n) => {
+    const spans = [];
+    const add = (index, match, why) => {
+      const end = index + match.length;
+      if (spans.some(([s, e]) => index < e && end > s)) return;
+      spans.push([index, end]);
+      out.push({ line: n + 1, match, why });
+    };
+    // An address at our domains is judged as a whole, so its host part is not reported again.
+    let text = original;
+    for (const m of original.matchAll(EMAIL)) {
+      const domain = OWN_DOMAIN.exec(m[1])?.[1];
+      if (!domain) continue;
+      text = text.slice(0, m.index) + " ".repeat(m[0].length) + text.slice(m.index + m[0].length);
+      if (allow.emails.has(m[0].toLowerCase())) continue;
+      add(
+        m.index,
+        m[0],
+        `email address at ${domain.toLowerCase()} is not on the allow list. ${PLACEHOLDER_FIX} (an address such as user@example.com), or add a public address to privacy-allow`,
+      );
+    }
+    for (const m of text.matchAll(HOST_NAME)) {
+      const name = m[0].toLowerCase();
+      // A name ending in .localhost is no host of ours, so it never matches OWN_DOMAIN.
+      const own = OWN_DOMAIN.exec(name);
+      if (!own || name === own[1] || allow.hosts.has(name)) continue;
+      const env = ENV_LABEL.test(name.split(".")[0])
+        ? `; a ${name.split(".")[0]}. sub-domain names an environment`
+        : "";
+      add(
+        m.index,
+        m[0],
+        `host under ${own[1]} is not on the allow list${env}. ${PLACEHOLDER_FIX} (a host such as example.com), or add a public host to privacy-allow`,
+      );
+    }
+    for (const { re, what } of ENV_PATTERNS) {
+      for (const m of text.matchAll(re)) {
+        add(
+          m.index,
+          m[0],
+          `${what}, which names a private environment or cluster. ${PLACEHOLDER_FIX} (<env>, <cluster>)`,
+        );
+      }
+    }
+    for (const { source, re } of deny) {
+      for (const m of text.matchAll(re)) {
+        add(
+          m.index,
+          m[0],
+          `on the repo's privacy-deny list (${source}). ${PLACEHOLDER_FIX}, or remove the entry if it is public`,
+        );
+      }
+    }
+  });
+  return out;
+}
+
+/** The privacy check: every public page below `docsRoot` (not below a folder named `internal`). */
+function checkPrivacy({ docsRoot, allow, deny }) {
+  const found = [];
+  let pages = 0;
+  for (const rel of markdownFiles(docsRoot)) {
+    pages++;
+    for (const h of privacyHits(readFileSync(join(docsRoot, rel), "utf8"), allow, deny)) {
+      found.push(`${rel}:${h.line}: privacy: ${h.match} (${h.why})`);
+    }
+  }
+  return { found, pages };
+}
+
 // -------------------------------------------------------------- markdownlint
 
 // `<file>:<line>[:<column>] error <rule> <description>`, on stderr.
@@ -494,6 +648,8 @@ function parseArgs(argv, env, log, error) {
       markdownlintConfig: env["INPUT_MARKDOWNLINT-CONFIG"] || "",
       repo: "",
       docsRoot: env["INPUT_DOCS-ROOT"] || "docs",
+      privacyAllow: env["INPUT_PRIVACY-ALLOW"] || "",
+      privacyDeny: env["INPUT_PRIVACY-DENY"] || "",
     };
   }
   const opts = {
@@ -502,6 +658,8 @@ function parseArgs(argv, env, log, error) {
     markdownlintConfig: "",
     repo: "",
     docsRoot: "docs",
+    privacyAllow: "",
+    privacyDeny: "",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -509,9 +667,11 @@ function parseArgs(argv, env, log, error) {
     else if (a === "--markdownlint-config") opts.markdownlintConfig = argv[++i] ?? "";
     else if (a === "--repo") opts.repo = argv[++i] ?? "";
     else if (a === "--docs-root") opts.docsRoot = argv[++i] ?? "";
+    else if (a === "--privacy-allow") opts.privacyAllow = argv[++i] ?? "";
+    else if (a === "--privacy-deny") opts.privacyDeny = argv[++i] ?? "";
     else if (a === "-h" || a === "--help") {
       log(
-        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>] [--docs-root <dir>]",
+        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>] [--docs-root <dir>] [--privacy-allow <file>] [--privacy-deny <file>]",
       );
       return { exit: 0 };
     } else if (a.startsWith("-")) {
@@ -569,6 +729,16 @@ function run(argv, env, cwd, log, error, lint) {
     ? inputFile(cwd, opts.markdownlintConfig, "markdownlint-config file")
     : DEFAULT_CONFIG;
   const allow = parseAllow(`${readFileSync(BUNDLED_WORDS, "utf8")}\n${extra}`);
+  const privacyAllow = parsePrivacyAllow(
+    opts.privacyAllow
+      ? readFileSync(inputFile(cwd, opts.privacyAllow, "privacy-allow file"), "utf8")
+      : "",
+  );
+  const privacyDeny = parsePrivacyDeny(
+    opts.privacyDeny
+      ? readFileSync(inputFile(cwd, opts.privacyDeny, "privacy-deny file"), "utf8")
+      : "",
+  );
   const repo = repositoryOf(opts, env, cwd);
   if (!repo)
     throw new UsageError(
@@ -608,6 +778,7 @@ function run(argv, env, cwd, log, error, lint) {
   const docsRoot = resolve(cwd, opts.docsRoot);
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
     checks.push({ name: "access", found: [], ok: "no docs folder, nothing checked" });
+    checks.push({ name: "privacy", found: [], ok: "no docs folder, nothing checked" });
   } else {
     const access = checkAccess({ docsRoot });
     checks.push({
@@ -616,6 +787,14 @@ function run(argv, env, cwd, log, error, lint) {
       ok: `${access.pages} pages, ${access.publicPages} public, ${access.pages - access.publicPages} internal, no finding`,
       bad: (n) =>
         `${n} finding(s). Every page below ${opts.docsRoot} says "access: internal" below a folder named internal and "access: public" elsewhere, and a public page links only to public pages.`,
+    });
+    const privacy = checkPrivacy({ docsRoot, allow: privacyAllow, deny: privacyDeny });
+    checks.push({
+      name: "privacy",
+      found: privacy.found,
+      ok: `${privacy.pages} pages, no finding`,
+      bad: (n) =>
+        `${n} finding(s). Public pages name no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), move the detail to a page below internal/, or add a public host to privacy-allow.`,
     });
   }
   let failed = false;

@@ -7,7 +7,11 @@ description: >-
   CLAUDE.md. A missing folder or one with no
   Markdown file fails. A fifth check, `access`, reads every Markdown file below
   `docs-root` and keeps the `access:` front matter key in line with the place:
-  `internal` below a folder named `internal`, `public` everywhere else. Plain Node; markdownlint runs through `npx`, which needs
+  `internal` below a folder named `internal`, `public` everywhere else. A sixth
+  check, `privacy`, reads the public pages below `docs-root` and fails on a host
+  or address under pyck.cloud, pyck.dev, pyck.ai or pyck.io that is not on the
+  allow list, on environment and cluster name patterns and on the words of the
+  repository's deny list. Plain Node; markdownlint runs through `npx`, which needs
   network on first use. Runs locally as `node docs-check/check.mjs <path>`.
 inputs:
   path:
@@ -36,6 +40,21 @@ inputs:
       A folder that does not exist means the check passes with a note.
     required: false
     default: docs
+  privacy-allow:
+    description: >-
+      File of extra public hosts and email addresses for the `privacy` check,
+      relative to the workspace. One per line, `#` starts a comment. Added to
+      the built-in list. Empty means none.
+    required: false
+    default: ""
+  privacy-deny:
+    description: >-
+      File of extra private words for the `privacy` check, relative to the
+      workspace: one word or one regular expression between slashes (`/.../`)
+      per line, matched as whole words, case-insensitive; `#` starts a comment.
+      Keep the file private to the repository. Empty means none.
+    required: false
+    default: ""
 runs:
   using: node24
   main: check.mjs

@@ -1,0 +1,3 @@
+# Words that must not occur in public pages
+widget-secret
+/gizmo-\d+/

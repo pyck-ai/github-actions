@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -365,6 +373,147 @@ describe("docs-check", () => {
         runMain([], ws, { GITHUB_ACTIONS: "true", INPUT_PATH: "docs", "INPUT_DOCS-ROOT": "" }),
       );
       expect(res.stdout).toContain("docs-check access: 6 pages, 3 public, 3 internal, no finding");
+    });
+  });
+
+  describe("privacy", () => {
+    // The privacy fixtures hold a `docs/` folder; all names in them are made up.
+    const privacy = (fixture: string, extra: string[] = []) =>
+      withFixture(fixture, (ws) =>
+        runMain(["docs", "--docs-root", "docs", ...extra], ws, {}, () => []),
+      );
+
+    it("passes on allowed hosts, *.localhost, staging-area prose and a skipped internal page", async () => {
+      const res = await privacy("privacy-pass", [
+        "--privacy-allow",
+        "allow.txt",
+        "--privacy-deny",
+        "deny.txt",
+      ]);
+      expect(res.stdout).toContain("docs-check privacy: 2 pages, no finding");
+      expect(res.stderr).toBe("");
+      expect(res.status).toBe(0);
+    });
+
+    it("fails on a host or address that only the privacy-allow file allows, when it is not given", async () => {
+      const res = await privacy("privacy-pass");
+      expect(res.stdout).toContain("extra.md:8: privacy: extra-thing.pyck.cloud (host under");
+      expect(res.stdout).toContain("extra.md:8: privacy: press@pyck.io (email address at pyck.io");
+      expect(res.stdout).not.toContain("guide.md");
+      expect(res.status).toBe(1);
+    });
+
+    it("fails on a host below our domains, in prose, a URL, a code block and the front matter", async () => {
+      const res = await privacy("privacy-fail");
+      const host = (at: string, name: string, domain: string) =>
+        expect(res.stdout).toContain(
+          `${at}: privacy: ${name} (host under ${domain} is not on the allow list`,
+        );
+      host("page.md:8", "secret-thing.pyck.cloud", "pyck.cloud");
+      host("page.md:9", "Admin.Secret-Thing.PYCK.io", "pyck.io");
+      host("page.md:9", "a.b.pyck.ai", "pyck.ai");
+      host("page.md:19", "secret-thing.pyck.cloud", "pyck.cloud");
+      host("front.md:4", "front-thing.pyck.cloud", "pyck.cloud");
+      expect(res.stdout).toContain("or add a public host to privacy-allow");
+      expect(res.stdout).toContain("Use a placeholder, move the detail to an internal page");
+    });
+
+    it("says that an environment sub-domain of our domains is covered by the host rule", async () => {
+      const res = await privacy("privacy-fail");
+      expect(res.stdout).toContain("page.md:10: privacy: dev.pyck.dev (host under pyck.dev");
+      expect(res.stdout).toContain("a dev. sub-domain names an environment");
+      expect(res.stdout).toContain(
+        "page.md:10: privacy: sample-env.pyck.cloud (host under pyck.cloud",
+      );
+    });
+
+    it("fails on environment and cluster name patterns, with or without a suffix", async () => {
+      const res = await privacy("privacy-fail");
+      for (const m of [
+        "page.md:11: privacy: pyck-dev-sample (",
+        "page.md:11: privacy: pyck-prod-sample (",
+        "page.md:11: privacy: Pyck-Nonprod (environment name pattern pyck-<",
+        "page.md:12: privacy: pyck-test-alpha (",
+        "page.md:12: privacy: pyck-demo-sample (",
+        "page.md:12: privacy: pyck-staging-foo (",
+        "page.md:13: privacy: eu-central-foo (cluster or region name pattern eu-central-*",
+        "page.md:13: privacy: eu-central-2-bar (",
+        "page.md:13: privacy: eu-sample-hub (cluster name pattern eu-sample-hub",
+        "page.md:14: privacy: lab-nonprod-1 (environment name pattern *nonprod*",
+      ]) {
+        expect(res.stdout).toContain(m);
+      }
+      expect(res.stdout).toContain("Use a placeholder, move the detail to an internal page");
+    });
+
+    it("fails on an address at our domains that is not on the list, not on support@pyck.io", async () => {
+      const res = await privacy("privacy-fail");
+      expect(res.stdout).toContain(
+        "page.md:15: privacy: boss@pyck.cloud (email address at pyck.cloud",
+      );
+      expect(res.stdout).toContain("page.md:15: privacy: Ops@Pyck.IO (email address at pyck.io");
+      expect(res.stdout).not.toContain("support@pyck.io (");
+      // The host part of an address is not reported a second time.
+      expect(res.stdout).not.toContain("privacy: pyck.cloud");
+    });
+
+    it("fails on the words and regexes of the privacy-deny file, whole words only, any case", async () => {
+      const res = await privacy("privacy-fail", ["--privacy-deny", "deny.txt"]);
+      expect(res.stdout).toContain(
+        "page.md:22: privacy: widget-secret (on the repo's privacy-deny list (widget-secret)",
+      );
+      expect(res.stdout).toContain(
+        "page.md:22: privacy: gizmo-42 (on the repo's privacy-deny list (/gizmo-\\d+/)",
+      );
+      expect(res.stdout).toContain("page.md:22: privacy: Widget-Secret (");
+    });
+
+    it("reads no page below an internal/ folder", async () => {
+      const res = await privacy("privacy-fail");
+      expect(res.stdout).not.toContain("skipped.md");
+      expect(res.stdout).not.toContain("internal/");
+    });
+
+    it("reports the count and exits 1", async () => {
+      const res = await privacy("privacy-fail");
+      expect(res.stderr).toMatch(
+        /docs-check privacy: \d+ finding\(s\)\. Public pages name no host/,
+      );
+      expect(res.stderr).toContain("add a public host to privacy-allow");
+      expect(res.status).toBe(1);
+    });
+
+    it("takes the files from the inputs in GitHub Actions", async () => {
+      const res = await withFixture("privacy-pass", (ws) =>
+        runMain([], ws, {
+          GITHUB_ACTIONS: "true",
+          INPUT_PATH: "docs",
+          "INPUT_DOCS-ROOT": "docs",
+          "INPUT_PRIVACY-ALLOW": "allow.txt",
+          "INPUT_PRIVACY-DENY": "deny.txt",
+        }),
+      );
+      expect(res.stdout).toContain("docs-check privacy: 2 pages, no finding");
+      expect(res.status).toBe(0);
+    });
+
+    it("fails with exit 2 on a missing file or a regex that does not compile", async () => {
+      const missing = await privacy("privacy-pass", ["--privacy-allow", "nope.txt"]);
+      expect(missing.stderr).toContain('docs-check: privacy-allow file "nope.txt" is not a file');
+      expect(missing.status).toBe(2);
+      const bad = await withFixture("privacy-pass", async (ws) => {
+        writeFileSync(join(ws, "bad.txt"), "/(/\n");
+        return runMain(["docs", "--docs-root", "docs", "--privacy-deny", "bad.txt"], ws);
+      });
+      expect(bad.stderr).toContain("docs-check: privacy-deny entry /(/ is not a regex");
+      expect(bad.status).toBe(2);
+    });
+
+    it("passes with a note when docs-root is missing", async () => {
+      const res = await withFixture("pass", (ws) =>
+        runMain(["docs", "--docs-root", "nope"], ws, {}, () => []),
+      );
+      expect(res.stdout).toContain("docs-check privacy: no docs folder, nothing checked");
     });
   });
 
