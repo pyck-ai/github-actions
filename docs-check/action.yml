@@ -4,7 +4,9 @@ description: >-
   no github.com links to files of the repository itself and markdownlint-cli2
   (pinned). Reads the folder's Markdown, skipping dot
   entries, symlinks and folders named `internal`. A missing folder or one with no
-  Markdown file fails. Plain Node; markdownlint runs through `npx`, which needs
+  Markdown file fails. A fifth check, `access`, reads every Markdown file below
+  `docs-root` and keeps the `access:` front matter key in line with the public
+  folder. Plain Node; markdownlint runs through `npx`, which needs
   network on first use. Runs locally as `node docs-check/check.mjs <path>`.
 inputs:
   path:
@@ -25,6 +27,20 @@ inputs:
       one the action ships (MD013, MD041 and MD060 off).
     required: false
     default: ""
+  public-path:
+    description: >-
+      The folder docs.pyck.cloud publishes, relative to the workspace. Used by
+      the `access` check only; the other four read `path`. May equal
+      `docs-root`. A folder that does not exist means nothing is public.
+    required: false
+    default: docs/public
+  docs-root:
+    description: >-
+      Folder whose every Markdown file (folders named `internal` included) the
+      `access` check reads, relative to the workspace. A folder that does not
+      exist means the check passes with a note.
+    required: false
+    default: docs
 runs:
   using: node24
   main: check.mjs

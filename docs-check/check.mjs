@@ -1,17 +1,21 @@
 #!/usr/bin/env node
-// docs-check: four checks on a docs folder.
+// docs-check: five checks on a docs folder.
 //
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript
 // action on the runner's bundled Node and locally as
 //   node docs-check/check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>]
-// run from the root of the repository (self-links resolves paths against it).
+//                             [--public-path <dir>] [--docs-root <dir>]
+// run from the root of the repository (self-links and access resolve paths against it).
 // The checks (the first two adapted from pyck-ai/docs-poc at 9ec8c73, directory mode):
 //   headings          sentence case for every heading, the frontmatter `title` and the link texts of SUMMARY.md
 //   guideline-links   no link to pyck-ai/guidelines
 //   self-links        no github.com URL of a file or folder of the repository itself: a relative link instead
 //   markdownlint      markdownlint-cli2 on the folder's Markdown, through the first of: `bunx` on PATH,
 //                     the npx bundled with the Node running this script, `npx` on PATH (see lintCommand)
-// All four read the same files: the folder's *.md, skipping dot entries, symlinks and folders named `internal`.
+//   access            every page below --docs-root says `access: public` (below --public-path) or `access: internal`
+//                     (elsewhere), and a public page links to no page outside --public-path
+// The first four read the same files: the folder's *.md, skipping dot entries, symlinks and folders named `internal`.
+// access reads every *.md below --docs-root, folders named `internal` included (dot entries and symlinks still skipped).
 // Exit 0 when nothing is found, 1 when a check finds something, 2 for a bad path or option.
 
 import { spawnSync } from "node:child_process";
@@ -24,7 +28,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MARKDOWNLINT_VERSION = "0.23.1";
@@ -37,14 +41,14 @@ class UsageError extends Error {}
 
 // ----------------------------------------------------------------- the files
 
-/** The Markdown files below `dir`, relative to `dir`, sorted. */
-function markdownFiles(dir, rel = "") {
+/** The Markdown files below `dir`, relative to `dir`, sorted; folders named `internal` only when `withInternal`. */
+function markdownFiles(dir, rel = "", withInternal = false) {
   const files = [];
   for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
     if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
     const r = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) {
-      if (e.name !== "internal") files.push(...markdownFiles(dir, r));
+      if (withInternal || e.name !== "internal") files.push(...markdownFiles(dir, r, withInternal));
     } else if (e.name.endsWith(".md")) files.push(r);
   }
   return files.sort();
@@ -260,6 +264,136 @@ function checkSelfLinks(dir, files, repo, root) {
   );
 }
 
+// -------------------------------------------------------------------- access
+
+const ACCESS_KEY = /^["']?access["']?\s*:/i;
+const ACCESS_LINE = /^access: (public|internal)$/;
+
+/**
+ * The `access` key of one Markdown file's front matter, read as lines like the docs site does: `{ value, errors }`.
+ * `value` is "public" or "internal" when the key is written exactly as one top-level line `access: public` or
+ * `access: internal`, else null. `errors` is [{ line, twice, text }] for a top-level line that names the key in another
+ * form (a capital letter, quotes, another value) and, with `twice` the line of the first one, for a second key line;
+ * empty when the key is missing.
+ */
+export function accessKey(md) {
+  const lines = md.split(/\r?\n/);
+  const end = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+  const errors = [];
+  let value = null;
+  let first = 0;
+  for (let n = 1; n < end; n++) {
+    if (!ACCESS_KEY.test(lines[n])) continue;
+    if (first) {
+      errors.push({ line: n + 1, twice: first, text: lines[n].trim() });
+      continue;
+    }
+    first = n + 1;
+    const ok = ACCESS_LINE.exec(lines[n]);
+    if (ok) value = ok[1];
+    else errors.push({ line: n + 1, twice: 0, text: lines[n].trim() });
+  }
+  return { value: errors.length ? null : value, errors };
+}
+
+/**
+ * The relative links of one Markdown file: [{ line, target }], `target` as written without `#anchor` and `?query`.
+ * Inline links, images and reference definitions; fenced and inline code are skipped. Absolute URLs (anything with
+ * a scheme, or starting with `//` or `/`) and anchor-only links are left out.
+ */
+export function relativeLinks(md) {
+  const out = [];
+  let fence = null;
+  md.split(/\r?\n/).forEach((text, n) => {
+    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      return;
+    }
+    if (fence) return;
+    const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
+    const raw = [...plain.matchAll(/\]\(\s*(<[^>]*>|[^\s)]*)/g)].map((m) => m[1]);
+    const def = plain.match(/^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/);
+    if (def) raw.push(def[1]);
+    for (const r of raw) {
+      const target = r.replace(/^<|>$/g, "").replace(/[#?].*$/, "");
+      if (!target || /^([a-z][a-z0-9+.-]*:|\/)/i.test(target)) continue;
+      out.push({ line: n + 1, target });
+    }
+  });
+  return out;
+}
+
+/** True when `file` is `dir` or below it (both absolute). */
+function isBelow(dir, file) {
+  const rel = relative(dir, file);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+const posix = (p) => p.split(sep).join("/");
+
+/**
+ * The access check: every page below `docsRoot` (a SUMMARY.md excepted) says `access: public` below `publicDir` and
+ * `access: internal` elsewhere, nothing below `publicDir` sits in a folder named `internal`, and a page below `publicDir`
+ * links to no file of the repository at `root` outside `publicDir`. File names are relative to `publicDir` for a public
+ * page and to `docsRoot` for the others. `{ found, pages, publicPages }`.
+ */
+function checkAccess({ docsRoot, publicDir, root }) {
+  const found = [];
+  const label = posix(relative(root, publicDir)) || ".";
+  let pages = 0;
+  let publicPages = 0;
+  for (const rel of markdownFiles(docsRoot, "", true)) {
+    if (rel.split("/").pop() === "SUMMARY.md") continue;
+    const abs = join(docsRoot, rel);
+    const isPublic = isBelow(publicDir, abs);
+    const name = isPublic ? posix(relative(publicDir, abs)) : rel;
+    const want = isPublic ? "public" : "internal";
+    const md = readFileSync(abs, "utf8");
+    pages++;
+    if (isPublic) {
+      publicPages++;
+      if (name.split("/").slice(0, -1).includes("internal"))
+        found.push(`${name}:1: access: internal folder below ${label} (move it out of ${label})`);
+    }
+    const { value, errors } = accessKey(md);
+    for (const e of errors) {
+      found.push(
+        e.twice
+          ? `${name}:${e.line}: access: key twice, ${e.text} (first on line ${e.twice}; write it once)`
+          : `${name}:${e.line}: ${e.text} (wrong form: write exactly "access: ${want}", lowercase, no quotes)`,
+      );
+    }
+    if (!errors.length && value === null) {
+      found.push(`${name}:1: access: missing (write "access: ${want}" in the front matter)`);
+    } else if (value && value !== want) {
+      const line = md.split(/\r?\n/).findIndex((l) => ACCESS_LINE.test(l)) + 1;
+      found.push(
+        isPublic
+          ? `${name}:${line}: access: internal below ${label} (move the page out of ${label}, or write "access: public")`
+          : `${name}:${line}: access: public but outside ${label}, so it is not published (move the page into ${label}, or write "access: internal")`,
+      );
+    }
+    if (!isPublic) continue;
+    for (const { line, target } of relativeLinks(md)) {
+      let path = target;
+      try {
+        path = decodeURIComponent(target);
+      } catch {
+        // keep the target as written
+      }
+      const to = resolve(dirname(abs), path);
+      if (!isBelow(root, to) || isBelow(publicDir, to)) continue;
+      if (!statSync(to, { throwIfNoEntry: false })?.isFile()) continue;
+      found.push(
+        `${name}:${line}: access: link to ${target}, a page outside ${label} (not published)`,
+      );
+    }
+  }
+  return { found, pages, publicPages };
+}
+
 // -------------------------------------------------------------- markdownlint
 
 // `<file>:<line>[:<column>] error <rule> <description>`, on stderr.
@@ -357,17 +491,28 @@ function parseArgs(argv, env, log, error) {
       extraWords: env["INPUT_EXTRA-WORDS"] || "",
       markdownlintConfig: env["INPUT_MARKDOWNLINT-CONFIG"] || "",
       repo: "",
+      publicPath: env["INPUT_PUBLIC-PATH"] || "docs/public",
+      docsRoot: env["INPUT_DOCS-ROOT"] || "docs",
     };
   }
-  const opts = { path: "docs", extraWords: "", markdownlintConfig: "", repo: "" };
+  const opts = {
+    path: "docs",
+    extraWords: "",
+    markdownlintConfig: "",
+    repo: "",
+    publicPath: "docs/public",
+    docsRoot: "docs",
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--extra-words") opts.extraWords = argv[++i] ?? "";
     else if (a === "--markdownlint-config") opts.markdownlintConfig = argv[++i] ?? "";
     else if (a === "--repo") opts.repo = argv[++i] ?? "";
+    else if (a === "--public-path") opts.publicPath = argv[++i] ?? "";
+    else if (a === "--docs-root") opts.docsRoot = argv[++i] ?? "";
     else if (a === "-h" || a === "--help") {
       log(
-        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>]",
+        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>] [--public-path <dir>] [--docs-root <dir>]",
       );
       return { exit: 0 };
     } else if (a.startsWith("-")) {
@@ -461,6 +606,20 @@ function run(argv, env, cwd, log, error, lint) {
       bad: (n) => `${n} markdownlint finding(s).`,
     },
   ];
+  const docsRoot = resolve(cwd, opts.docsRoot);
+  if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
+    checks.push({ name: "access", found: [], ok: "no docs folder, nothing checked" });
+  } else {
+    const access = checkAccess({ docsRoot, publicDir: resolve(cwd, opts.publicPath), root: cwd });
+    const label = posix(relative(cwd, resolve(cwd, opts.publicPath))) || ".";
+    checks.push({
+      name: "access",
+      found: access.found,
+      ok: `${access.pages} pages, ${access.publicPages} public, ${access.pages - access.publicPages} internal, no finding`,
+      bad: (n) =>
+        `${n} finding(s). Every page below ${opts.docsRoot} says "access: public" (below ${label}, which is published) or "access: internal" (elsewhere), and a public page links only to public pages.`,
+    });
+  }
   let failed = false;
   for (const c of checks) {
     for (const line of c.found) log(line);

@@ -32,7 +32,7 @@ Out of the box, github-actions includes:
 - **`cache-tidy`**: deletes the Actions caches of closed pull requests and deleted branches and tags, by id, never the default branch's. See [cache-tidy/README.md](./cache-tidy/README.md).
 - **`jev-check`**: runs the jev CLI once per input file and writes one result per file. See [jev-check/README.md](./jev-check/README.md).
 - **`agent-docs-check`**: keeps agent-facing docs inside their budgets. See [agent-docs-check/README.md](./agent-docs-check/README.md).
-- **`docs-check`**: checks a docs folder for sentence-case headings, links to the company guidelines and markdownlint findings. See [docs-check/README.md](./docs-check/README.md).
+- **`docs-check`**: checks a docs folder for sentence-case headings, links to the company guidelines, links to its own repository on github.com, markdownlint findings and the `access` front matter that keeps internal pages off docs.pyck.cloud. See [docs-check/README.md](./docs-check/README.md).
 - **`gate`**: one pass/fail verdict over a workflow's jobs, for a required status check. See [gate/README.md](./gate/README.md).
 - **`signed-commit`**: commits the staged changes to a branch through the GraphQL API, so GitHub signs the commit for the GitHub App that owns the token, and fails with `stale=true` when the branch moved since the checkout. See [signed-commit/README.md](./signed-commit/README.md).
 - **`s3-cache`**: a drop-in for `actions/cache` that stores the cache on the in-cluster S3 server instead of GitHub's cache service, with the bucket and credentials from the runner pool. See [s3-cache/README.md](./s3-cache/README.md).
