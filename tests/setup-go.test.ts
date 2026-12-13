@@ -195,20 +195,13 @@ describe("setup-go action.yml", () => {
 });
 
 describe("setup-go env.sh", () => {
-  const pool = {
-    PYCK_RUNNER: "firecracker",
-    PYCK_GOPROXY: "https://goproxy.example",
-    PYCK_GOPRIVATE: "github.com/pyck-ai/*",
-  };
+  const pool = { PYCK_RUNNER: "firecracker" };
 
-  it("on a pyck runner exports the pool's GOPROXY and GOPRIVATE", () => {
+  it("on a pyck runner writes pyck=true and leaves GITHUB_ENV empty", () => {
     const r = run("env.sh", pool);
     expect(r.status).toBe(0);
     expect(r.output).toEqual({ pyck: "true", "cache-endpoint": "" });
-    expect(r.env).toEqual({
-      GOPROXY: "https://goproxy.example",
-      GOPRIVATE: "github.com/pyck-ai/*",
-    });
+    expect(r.env).toEqual({});
   });
 
   it("passes the pool's cache endpoint on, for the restore that must not use the read cache", () => {
@@ -216,20 +209,21 @@ describe("setup-go env.sh", () => {
     expect(r.output["cache-endpoint"]).toBe("http://cache:9000");
   });
 
-  it("falls back to the pyck proxy when the pool sets none", () => {
-    const r = run("env.sh", { PYCK_RUNNER: "firecracker" });
-    expect(r.env).toEqual({ GOPROXY: "https://go.pyck.cloud,direct" });
-  });
-
-  it("off our runners sets the pyck proxy only, and never GOPRIVATE", () => {
-    const r = run("env.sh", { PYCK_GOPRIVATE: "github.com/pyck-ai/*" });
+  it("off our runners writes pyck=false and leaves GITHUB_ENV empty", () => {
+    const r = run("env.sh", {});
     expect(r.output).toEqual({ pyck: "false", "cache-endpoint": "" });
-    expect(r.env).toEqual({ GOPROXY: "https://go.pyck.cloud,direct" });
+    expect(r.env).toEqual({});
   });
 
-  it("does not override what the workflow set", () => {
-    const r = run("env.sh", { ...pool, GOPROXY: "off", GOPRIVATE: "example.com/*" });
-    expect(r.env).toEqual({});
+  it("never writes GOPROXY or GOPRIVATE, whatever the pod or the workflow set", () => {
+    const set = {
+      PYCK_GOPROXY: "https://goproxy.example",
+      PYCK_GOPRIVATE: "github.com/pyck-ai/*",
+      GOPROXY: "https://goproxy.example",
+      GOPRIVATE: "github.com/pyck-ai/*",
+    };
+    expect(run("env.sh", { ...pool, ...set }).env).toEqual({});
+    expect(run("env.sh", set).env).toEqual({});
   });
 });
 

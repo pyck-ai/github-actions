@@ -12,11 +12,11 @@
 - [Behaviour](#behaviour)
 -->
 
-Sets up Go on the pyck runners in one step: the Go version, the build cache, the shared module cache and the module proxy. A workflow uses this action instead of `actions/setup-go` plus a cache step plus `GOPROXY` and `GOPRIVATE` settings.
+Sets up Go on the pyck runners in one step: the Go version, the build cache and the shared module cache. A workflow uses this action instead of `actions/setup-go` plus a cache step.
 
-A composite action over [`s3-cache`](../s3-cache/README.md) and `actions/setup-go` (pinned by commit in [`action.yml`](./action.yml)). The logic is in three scripts: [`env.sh`](./env.sh) (runner and proxy), [`go-version.sh`](./go-version.sh) (is the runner's Go enough) and [`keys.sh`](./keys.sh) (the cache keys). The inputs and outputs are declared in `action.yml`.
+A composite action over [`s3-cache`](../s3-cache/README.md) and `actions/setup-go` (pinned by commit in [`action.yml`](./action.yml)). The logic is in three scripts: [`env.sh`](./env.sh) (which runner), [`go-version.sh`](./go-version.sh) (is the runner's Go enough) and [`keys.sh`](./keys.sh) (the cache keys). The inputs and outputs are declared in `action.yml`.
 
-The runner pool provides the cache server, its key pair and the proxy as environment variables (`PYCK_RUNNER`, `PYCK_CACHE_*`, `PYCK_GOPROXY`, `PYCK_GOPRIVATE`), so the workflow passes no secret.
+The runner pool provides the cache server and its key pair as environment variables (`PYCK_RUNNER`, `PYCK_CACHE_*`), so the workflow passes no secret. The action sets no `GOPROXY` and no `GOPRIVATE`: the pool sets `GOPRIVATE` on every pod and `GOPROXY` on the pools that have a proxy, and anywhere else Go uses its default proxy, `proxy.golang.org`.
 
 ## Usage
 
@@ -91,8 +91,9 @@ lint:
 1. **Runner.** `PYCK_RUNNER=firecracker` marks a pyck runner. Without it, see [Off the pyck runners](#off-the-pyck-runners).
 2. **Go version.** [`go-version.sh`](./go-version.sh) reads `go-version-file` (`go.mod` by default, or `go.work`), takes its `toolchain` line, or its `go` line without one, and compares it with the runner's Go. When the runner's is as new, it is used as it is. Otherwise `actions/setup-go` installs the version, with `cache: false` because `s3-cache` caches instead. A pre-release on either side (`1.28rc1`) counts as not satisfied, so `actions/setup-go` decides.
 3. **Directories.** `go env GOCACHE` and `go env GOMODCACHE`, run in the runner's temp directory with `GOTOOLCHAIN=local`. Inside a module whose `go.mod` asks for a newer Go than the image has, `go env` would first download that toolchain into GOMODCACHE as read-only files; the module cache restore then fails on every one of them ("Cannot open: File exists", tar exit 2), the entry counts as a miss, and each job downloads and uploads 1 to 2 GB for nothing. pyck measured this on all 7 jobs it sampled from runs on 2026-11-24 to 27 ([`.github/actions/go-cache/action.yml`](https://github.com/pyck-ai/pyck/blob/main/.github/actions/go-cache/action.yml)).
-4. **Proxy.** `GOPROXY` is `PYCK_GOPROXY`, or `https://go.pyck.cloud,direct`, and `GOPRIVATE` is `PYCK_GOPRIVATE`; each only when the workflow did not set it. `GOPRIVATE` alone is enough for private modules: `go help private` says `GONOPROXY` and `GONOSUMDB` "override GOPRIVATE for the specific decision", so a module that matches `GOPRIVATE` skips the proxy and the checksum database by default. Go has no `GONOSUMCHECK`. The proxy does not serve private modules, and `direct` needs git credentials the workflow provides.
-5. **Caches.** Two `s3-cache` calls, below.
+4. **Caches.** Two `s3-cache` calls, below.
+
+The action does not touch `GOPROXY` or `GOPRIVATE`. On a pyck runner the pool sets them on the pod, and a workflow's own `env` still wins over the pool. A module that matches `GOPRIVATE` skips the proxy and the checksum database by default (`go help private`), and fetching it needs git credentials the workflow provides.
 
 ## Cache keys
 
@@ -116,7 +117,7 @@ Nothing expires entries. pyck's prune script keeps the newest entry per module, 
 
 ## Off the pyck runners
 
-Without `PYCK_RUNNER=firecracker` (`ubuntu-latest`, a fork's runner) the action runs `actions/setup-go` with its own cache (`cache: true`) and sets `GOPROXY` to `https://go.pyck.cloud,direct` when the workflow has none. It does not set `GOPRIVATE`, uses no S3 and ignores `modcache`, `variant` and the key inputs. `go-version` and `cache-hit` come from `actions/setup-go`; `modcache-hit` is empty.
+Without `PYCK_RUNNER=firecracker` (`ubuntu-latest`, a fork's runner) the action runs `actions/setup-go` with its own cache (`cache: true`). It sets no `GOPROXY` and no `GOPRIVATE`, so Go uses its default proxy. It uses no S3 and ignores `modcache`, `variant` and the key inputs. `go-version` and `cache-hit` come from `actions/setup-go`; `modcache-hit` is empty.
 
 ## Behaviour
 

@@ -1,9 +1,9 @@
 name: setup-go
 description: >-
-  Sets up Go, its build and module caches and its module proxy on the pyck
-  runners in one step. Installs Go only when the runner's is older than the
-  go.mod or go.work asks for, caches GOCACHE and GOMODCACHE in the pyck cache
-  server through s3-cache, and points GOPROXY and GOPRIVATE at pyck's. On any
+  Sets up Go and its build and module caches on the pyck runners in one step.
+  Installs Go only when the runner's is older than the go.mod or go.work asks
+  for, and caches GOCACHE and GOMODCACHE in the pyck cache server through
+  s3-cache. It sets no GOPROXY or GOPRIVATE: the runner pool does. On any
   other runner it runs actions/setup-go with its own cache. Read the README
   before using it.
 inputs:
@@ -87,7 +87,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Resolve the runner and the Go proxy
+    - name: Resolve the runner
       id: env
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/env.sh"
