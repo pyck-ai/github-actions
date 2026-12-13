@@ -25,7 +25,7 @@ fi
 echo "cache-endpoint=${PYCK_CACHE_ENDPOINT:-}" >>"$GITHUB_OUTPUT"
 
 if [ -z "${GOPROXY:-}" ]; then
-  echo "GOPROXY=${PYCK_GOPROXY:-https://go.pyck.cloud,direct}" >>"$GITHUB_ENV"
+  echo "GOPROXY=${PYCK_GOPROXY:-https://proxy.golang.org,direct}" >>"$GITHUB_ENV"
 fi
 
 if [ "${PYCK_RUNNER:-}" = firecracker ] && [ -z "${GOPRIVATE:-}" ] && [ -n "${PYCK_GOPRIVATE:-}" ]; then

@@ -216,15 +216,15 @@ describe("setup-go env.sh", () => {
     expect(r.output["cache-endpoint"]).toBe("http://cache:9000");
   });
 
-  it("falls back to the pyck proxy when the pool sets none", () => {
+  it("falls back to the Go default proxy when the pool sets none", () => {
     const r = run("env.sh", { PYCK_RUNNER: "firecracker" });
-    expect(r.env).toEqual({ GOPROXY: "https://go.pyck.cloud,direct" });
+    expect(r.env).toEqual({ GOPROXY: "https://proxy.golang.org,direct" });
   });
 
-  it("off our runners sets the pyck proxy only, and never GOPRIVATE", () => {
+  it("off our runners sets the Go default proxy only, and never GOPRIVATE", () => {
     const r = run("env.sh", { PYCK_GOPRIVATE: "github.com/pyck-ai/*" });
     expect(r.output).toEqual({ pyck: "false", "cache-endpoint": "" });
-    expect(r.env).toEqual({ GOPROXY: "https://go.pyck.cloud,direct" });
+    expect(r.env).toEqual({ GOPROXY: "https://proxy.golang.org,direct" });
   });
 
   it("does not override what the workflow set", () => {
