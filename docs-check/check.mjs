@@ -434,21 +434,23 @@ const ENV_PATTERNS = [
 ];
 
 /**
- * The allow lists of the privacy check: `{ hosts, emails }`, lowercase sets. Built in: PUBLIC_HOSTS and PUBLIC_EMAILS;
- * `text` is the content of a `privacy-allow` file, one host or address per line (a line with "@" is an address),
- * `#` starts a comment.
+ * The allow lists of the privacy check: `{ hosts, emails, names }`, lowercase sets. Built in: PUBLIC_HOSTS and
+ * PUBLIC_EMAILS; `text` is the content of a `privacy-allow` file, one entry per line (a line with "@" is an address,
+ * a line with "." a host, any other line a name that ENV_PATTERNS would flag), `#` starts a comment.
  */
 export function parsePrivacyAllow(text = "") {
   const hosts = new Set(PUBLIC_HOSTS);
   const emails = new Set(PUBLIC_EMAILS);
+  const names = new Set();
   for (const line of text.split(/\r?\n/)) {
     const entry = line
       .replace(/(^|\s)#.*$/, "")
       .trim()
       .toLowerCase();
-    if (entry) (entry.includes("@") ? emails : hosts).add(entry);
+    if (!entry) continue;
+    (entry.includes("@") ? emails : entry.includes(".") ? hosts : names).add(entry);
   }
-  return { hosts, emails };
+  return { hosts, emails, names };
 }
 
 const escapeWord = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -519,6 +521,7 @@ export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
     }
     for (const { re, what } of ENV_PATTERNS) {
       for (const m of text.matchAll(re)) {
+        if (allow.names.has(m[0].toLowerCase())) continue;
         add(
           m.index,
           m[0],

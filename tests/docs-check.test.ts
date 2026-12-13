@@ -399,7 +399,23 @@ describe("docs-check", () => {
       const res = await privacy("privacy-pass");
       expect(res.stdout).toContain("extra.md:8: privacy: extra-thing.pyck.cloud (host under");
       expect(res.stdout).toContain("extra.md:8: privacy: press@pyck.io (email address at pyck.io");
+      expect(res.stdout).toContain(
+        "extra.md:11: privacy: pyck-test-sample-key (environment name pattern",
+      );
       expect(res.stdout).not.toContain("guide.md");
+      expect(res.status).toBe(1);
+    });
+
+    it("fails on a name of the same shape that the privacy-allow file does not list", async () => {
+      const res = await privacy("privacy-pass", [
+        "--privacy-allow",
+        "allow-other-name.txt",
+        "--privacy-deny",
+        "deny.txt",
+      ]);
+      expect(res.stdout).toContain(
+        "extra.md:11: privacy: pyck-test-sample-key (environment name pattern",
+      );
       expect(res.status).toBe(1);
     });
 

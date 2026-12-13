@@ -1,3 +1,5 @@
 # Public host and address of this repository
 extra-thing.pyck.cloud # a comment after the entry
 press@pyck.io
+# A secret key name that looks like an environment name
+pyck-test-sample-key
