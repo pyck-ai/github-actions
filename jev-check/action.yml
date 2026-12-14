@@ -98,7 +98,7 @@ inputs:
       image.
     required: false
     # renovate: datasource=docker depName=ghcr.io/pyck-ai/jev-cli
-    default: ghcr.io/pyck-ai/jev-cli:latest@sha256:dc121975ee249460ea5a8cfad1dd4de0c2fc27031bef8463fb31469381716c1e
+    default: ghcr.io/pyck-ai/jev-cli:latest@sha256:c13e9413887ce14f2ccb6dda66c63a9ca79d365f3ad2127f15e58fe401734d56
 outputs:
   run-script:
     description: >-
