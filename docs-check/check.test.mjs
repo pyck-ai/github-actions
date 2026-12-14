@@ -4,9 +4,9 @@ import { sourceRefHits } from "./check.mjs";
 const matches = (text, file, root) => sourceRefHits(text, file, root).map((h) => [h.line, h.match]);
 
 test("a Go // comment is a hit", () => {
-  expect(matches("package a\n// See docs/developers/x.md for why.\nfunc f() {}\n", "a.go")).toEqual([
-    [2, "docs/developers/x.md"],
-  ]);
+  expect(matches("package a\n// See docs/developers/x.md for why.\nfunc f() {}\n", "a.go")).toEqual(
+    [[2, "docs/developers/x.md"]],
+  );
 });
 
 test("a trailing // comment is a hit and a folder path keeps its slash", () => {
@@ -24,7 +24,9 @@ test("code after a closed block comment is not read, a second block comment is",
 });
 
 test("a # comment in yaml is a hit", () => {
-  expect(matches("key: v # mirrors docs/ops/run.md\n", "ci.yaml")).toEqual([[1, "docs/ops/run.md"]]);
+  expect(matches("key: v # mirrors docs/ops/run.md\n", "ci.yaml")).toEqual([
+    [1, "docs/ops/run.md"],
+  ]);
 });
 
 test("a -- comment in sql is a hit", () => {
@@ -40,7 +42,21 @@ test("a URL is not a hit", () => {
 });
 
 test("a path below another folder is not a hit", () => {
-  expect(matches("// ~/.pyck/guidelines/docs/git.md\n// ../docs/a.md and my-docs/b.md\n", "a.go")).toEqual([]);
+  expect(
+    matches("// ~/.pyck/guidelines/docs/git.md\n// ../docs/a.md and my-docs/b.md\n", "a.go"),
+  ).toEqual([]);
+});
+
+test("a bare docs/ is not a hit, a folder below it is", () => {
+  expect(matches("// the docs/ folder, see docs/. And docs/internal/ too\n", "a.go")).toEqual([
+    [1, "docs/internal/"],
+  ]);
+});
+
+test("a glob that starts with a wildcard is not a hit, a partial glob is", () => {
+  expect(matches("// docs/*.md and docs/** and docs/workflow*.md\n", "a.go")).toEqual([
+    [1, "docs/workflow*.md"],
+  ]);
 });
 
 test("a custom docs root is used", () => {

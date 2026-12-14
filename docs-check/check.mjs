@@ -564,15 +564,46 @@ const HASH_COMMENTS = { line: "#", block: null };
 const SQL_COMMENTS = { line: "--", block: ["/*", "*/"] };
 const COMMENTS_BY_EXTENSION = new Map([
   ...[
-    "go", "gobra", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt", "swift", "rs", "c", "h", "cc", "cpp", "proto",
+    "go",
+    "gobra",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+    "java",
+    "kt",
+    "swift",
+    "rs",
+    "c",
+    "h",
+    "cc",
+    "cpp",
+    "proto",
   ].map((e) => [e, C_COMMENTS]),
-  ...["graphql", "gql", "sh", "bash", "zsh", "py", "rb", "yaml", "yml", "toml", "tf", "hcl", "mk", "env", "dockerfile"].map(
-    (e) => [e, HASH_COMMENTS],
-  ),
+  ...[
+    "graphql",
+    "gql",
+    "sh",
+    "bash",
+    "zsh",
+    "py",
+    "rb",
+    "yaml",
+    "yml",
+    "toml",
+    "tf",
+    "hcl",
+    "mk",
+    "env",
+    "dockerfile",
+  ].map((e) => [e, HASH_COMMENTS]),
   ["sql", SQL_COMMENTS],
 ]);
 // Files known by name: Dockerfile and Dockerfile.*, Makefile, .env and .env.*, the *ignore dotfiles, .gitattributes.
-const HASH_NAMES = /^(?:Dockerfile(?:\..+)?|Containerfile|Makefile|GNUmakefile|\.env(?:\..+)?|\.envrc|\.?[\w.-]*ignore|\.gitattributes|\.editorconfig)$/;
+const HASH_NAMES =
+  /^(?:Dockerfile(?:\..+)?|Containerfile|Makefile|GNUmakefile|\.env(?:\..+)?|\.envrc|\.?[\w.-]*ignore|\.gitattributes|\.editorconfig)$/;
 
 /** The comment markers of a file by its name, or null when its type has no known comment syntax. */
 export function commentSyntax(file) {
@@ -615,15 +646,24 @@ function commentTexts(text, syntax) {
  * The comments of one source file that point into the docs folder: [{ line, match }]. `file` picks the comment
  * syntax (a type with none gives []), `docsRoot` is the docs folder relative to the repository root. A match is a
  * path that starts with `<docsRoot>/` and is not preceded by a letter, digit, `_`, `.`, `-` or `/`, so a URL or a
- * path below another folder is no finding. Only comment text is read; see the README for what that misses.
+ * path below another folder is no finding. A bare `<docsRoot>/` and a glob whose first segment is only a wildcard
+ * (`<docsRoot>/*.md`) name the folder, not a page, and are no finding. Only comment text is read; see the README
+ * for what that misses.
  */
 export function sourceRefHits(text, file, docsRoot = "docs") {
   const syntax = commentSyntax(file);
   if (!syntax || !docsRoot) return [];
-  const re = new RegExp(`(?<![A-Za-z0-9_.\\-/])${escapeWord(docsRoot)}/[^\\s"'\`<>)\\]]*`, "g");
+  // At least one more character after the slash, and not a wildcard first: `docs/` and `docs/*.md` name the folder.
+  const re = new RegExp(
+    `(?<![A-Za-z0-9_.\\-/])${escapeWord(docsRoot)}/[^\\s"'\`<>)\\]*][^\\s"'\`<>)\\]]*`,
+    "g",
+  );
   const out = [];
   for (const { line, text: comment } of commentTexts(text, syntax)) {
-    for (const m of comment.matchAll(re)) out.push({ line, match: m[0].replace(/[.,;:!?]+$/, "") });
+    for (const m of comment.matchAll(re)) {
+      const match = m[0].replace(/[.,;:!?]+$/, "");
+      if (match.length > docsRoot.length + 1) out.push({ line, match });
+    }
   }
   return out;
 }
