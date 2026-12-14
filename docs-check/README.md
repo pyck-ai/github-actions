@@ -7,7 +7,7 @@
 - [Rules](#rules)
 -->
 
-Checks a docs folder: sentence-case headings, no links to the company guidelines, no github.com links to files of the repository itself, markdownlint, an `access` front matter key that keeps internal pages apart from the public ones, and a `privacy` check that keeps private hosts, addresses and environment names out of the public pages.
+Checks a docs folder: sentence-case headings, no links to the company guidelines, no github.com links to files of the repository itself, markdownlint, an `access` front matter key that keeps internal pages apart from the public ones, a `privacy` check that keeps private hosts, addresses and environment names out of the public pages, and a `source-refs` check that keeps source comments from pointing into the docs folder.
 
 A plain JavaScript action (`node24`, no dependencies, no build step). The checker is `docs-check/check.mjs`; its header owns the local invocation. The first two checks are adapted from [pyck-ai/docs-poc](https://github.com/pyck-ai/docs-poc) at `9ec8c73` (directory mode of `check-headings.mjs` and `check-guideline-links.mjs`). markdownlint runs `markdownlint-cli2@0.23.1` through the first of these that exists: `bunx` on `PATH`; the `npx` that ships with the Node running the action (started as `<that node> npx-cli.js`, so a `node` on `PATH` that is really bun does not matter); `npx` on `PATH`. A runner image with `bun` but no `npx` therefore works. If none starts, the error names what was tried. The action needs network access the first time it runs on a runner.
 
@@ -20,7 +20,7 @@ A plain JavaScript action (`node24`, no dependencies, no build step). The checke
     path: docs
     extra-words: .github/heading-words.txt # optional
     markdownlint-config: .markdownlint-cli2.yaml # optional
-    docs-root: docs # optional, the `access` and `privacy` checks
+    docs-root: docs # optional, the `access`, `privacy` and `source-refs` checks
     privacy-allow: .github/privacy-allow.txt # optional
     privacy-deny: .github/privacy-deny.txt # optional
 ```
@@ -41,6 +41,7 @@ Every finding is one line `file:line: ...`, with `file` relative to `path`. The 
 | `markdownlint`    | `markdownlint-cli2` 0.23.1 with the shipped or the given config; each finding prints as `file:line: <rule> <description>`. A run that does not start, or a config it cannot read, fails with exit code 1 and the tool's message                                                                                                                                                                                                                                                                                       |
 | `privacy`         | no private host, address or environment name in a public page; see [The privacy check](#the-privacy-check)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `access`          | every page below `docs-root` says whether it is published, in its front matter; see [The access check](#the-access-check)                                                                                                                                                                                                                                                                                                                                                                                             |
+| `source-refs`     | no comment in a tracked source file points into `docs-root`; see [The source-refs check](#the-source-refs-check)                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## The privacy check
 
@@ -77,3 +78,19 @@ The summary line is `docs-check access: <pages> pages, <public> public, <interna
 | `a.md:3: access: internal outside an internal/ folder, so it is published (move the page into an internal/ folder, or write "access: public")`    | an internal label on a page that would be published                                  |
 | `internal/a.md:2: access: public below an internal/ folder, so it is not published (move the page out of internal/, or write "access: internal")` | a public label on a page that is not published                                       |
 | `a.md:12: access: link to internal/x.md, an internal page (not published; write plain text instead)`                                              | a public page links to an internal page                                              |
+
+## The source-refs check
+
+`source-refs` keeps source code from pointing into the docs folder: a comment such as `// see docs/developers/x.md` goes stale when the page moves. Say it in the comment itself, or let the page name the source file as a code-font path from the repository root.
+
+It reads every file `git ls-files` lists in the repository (run from the repository root), except Markdown (`*.md`, `*.mdx`), files below `docs-root`, binary files (a NUL byte in the first 8 KB) and files whose type has no known comment syntax. Only comment text is read: string literals, `CODEOWNERS` entries, CI path filters and the like are not checked.
+
+| Comment syntax   | Files                                                                                                                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `//` and `/* */` | `go`, `gobra`, `js`, `mjs`, `cjs`, `ts`, `tsx`, `jsx`, `java`, `kt`, `swift`, `rs`, `c`, `h`, `cc`, `cpp`, `proto`                                                                                                                                           |
+| `#`              | `graphql`, `gql`, `sh`, `bash`, `zsh`, `py`, `rb`, `yaml`, `yml`, `toml`, `tf`, `hcl`, `mk`, `env`, `Dockerfile`, `Containerfile`, `Makefile`, `.env` and `.env.*`, `.envrc`, `.editorconfig`, `.gitattributes` and every `*ignore` dotfile (`.gitignore`, `.publicignore`) |
+| `--` and `/* */` | `sql`                                                                                                                                                                                                                                                        |
+
+A finding is a path that starts with `<docs-root>/` and is not preceded by a letter, digit, `_`, `.`, `-` or `/`, so `https://a.com/docs/b`, `my-docs/b.md` and `~/.pyck/guidelines/docs/git.md` are no findings. It is reported as `file:line: comment points at docs/... (...)`, with `file` relative to the repository root. A trailing `.`, `,`, `;`, `:`, `!` or `?` is not part of the path. When `docs-root` does not exist, the check prints `docs-check source-refs: no docs folder, nothing checked` and passes.
+
+Known limitation: the detection is naive. The first comment marker on a line starts the comment, so a marker inside a string literal makes the rest of the line count as a comment (`print("# docs/a.md")` is a finding), and a `/*` in a string opens a block comment that runs to the next `*/`. Nested block comments and heredocs are not understood.

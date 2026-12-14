@@ -11,7 +11,9 @@ description: >-
   check, `privacy`, reads the public pages below `docs-root` and fails on a host
   or address under pyck.cloud, pyck.dev, pyck.ai or pyck.io that is not on the
   allow list, on environment and cluster name patterns and on the words of the
-  repository's deny list. Plain Node; markdownlint runs through `npx`, which needs
+  repository's deny list. A seventh check, `source-refs`, reads the comments of
+  the repository's tracked source files and fails on a comment that points into
+  `docs-root`. Plain Node; markdownlint runs through `npx`, which needs
   network on first use. Runs locally as `node docs-check/check.mjs <path>`.
 inputs:
   path:

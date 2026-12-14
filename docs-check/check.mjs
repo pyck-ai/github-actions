@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// docs-check: six checks on a docs folder.
+// docs-check: seven checks on a docs folder.
 //
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript
 // action on the runner's bundled Node and locally as
@@ -16,6 +16,7 @@
 //                     below a folder named `internal` and `access: public` everywhere else, and a public page has
 //                     no relative link to an internal page
 //   privacy           no private host, address or environment name in a public page (see the README)
+//   source-refs       no comment in a tracked source file points into --docs-root (see the README)
 // The first four read the same files: the folder's *.md, skipping dot entries, symlinks, folders named `internal` and
 // files named AGENTS.md or CLAUDE.md (agent instructions, not pages).
 // access reads every *.md below --docs-root, folders named `internal` included (the other skips still apply).
@@ -27,6 +28,7 @@ import {
   accessSync,
   constants,
   existsSync,
+  lstatSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -555,6 +557,104 @@ function checkPrivacy({ docsRoot, allow, deny }) {
   return { found, pages };
 }
 
+// --------------------------------------------------------------- source-refs
+
+const C_COMMENTS = { line: "//", block: ["/*", "*/"] };
+const HASH_COMMENTS = { line: "#", block: null };
+const SQL_COMMENTS = { line: "--", block: ["/*", "*/"] };
+const COMMENTS_BY_EXTENSION = new Map([
+  ...[
+    "go", "gobra", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt", "swift", "rs", "c", "h", "cc", "cpp", "proto",
+  ].map((e) => [e, C_COMMENTS]),
+  ...["graphql", "gql", "sh", "bash", "zsh", "py", "rb", "yaml", "yml", "toml", "tf", "hcl", "mk", "env", "dockerfile"].map(
+    (e) => [e, HASH_COMMENTS],
+  ),
+  ["sql", SQL_COMMENTS],
+]);
+// Files known by name: Dockerfile and Dockerfile.*, Makefile, .env and .env.*, the *ignore dotfiles, .gitattributes.
+const HASH_NAMES = /^(?:Dockerfile(?:\..+)?|Containerfile|Makefile|GNUmakefile|\.env(?:\..+)?|\.envrc|\.?[\w.-]*ignore|\.gitattributes|\.editorconfig)$/;
+
+/** The comment markers of a file by its name, or null when its type has no known comment syntax. */
+export function commentSyntax(file) {
+  const base = file.slice(file.lastIndexOf("/") + 1);
+  if (HASH_NAMES.test(base)) return HASH_COMMENTS;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? (COMMENTS_BY_EXTENSION.get(base.slice(dot + 1).toLowerCase()) ?? null) : null;
+}
+
+/** The comment text of `text` by line: [{ line, text }]; a block comment gives one entry per line it covers. */
+function commentTexts(text, syntax) {
+  const out = [];
+  let inBlock = false;
+  text.split(/\r?\n/).forEach((raw, n) => {
+    let rest = raw;
+    for (;;) {
+      if (inBlock) {
+        const end = rest.indexOf(syntax.block[1]);
+        out.push({ line: n + 1, text: end < 0 ? rest : rest.slice(0, end) });
+        if (end < 0) return;
+        rest = rest.slice(end + syntax.block[1].length);
+        inBlock = false;
+        continue;
+      }
+      const line = rest.indexOf(syntax.line);
+      const block = syntax.block ? rest.indexOf(syntax.block[0]) : -1;
+      if (block >= 0 && (line < 0 || block < line)) {
+        rest = rest.slice(block + syntax.block[0].length);
+        inBlock = true;
+      } else {
+        if (line >= 0) out.push({ line: n + 1, text: rest.slice(line + syntax.line.length) });
+        return;
+      }
+    }
+  });
+  return out;
+}
+
+/**
+ * The comments of one source file that point into the docs folder: [{ line, match }]. `file` picks the comment
+ * syntax (a type with none gives []), `docsRoot` is the docs folder relative to the repository root. A match is a
+ * path that starts with `<docsRoot>/` and is not preceded by a letter, digit, `_`, `.`, `-` or `/`, so a URL or a
+ * path below another folder is no finding. Only comment text is read; see the README for what that misses.
+ */
+export function sourceRefHits(text, file, docsRoot = "docs") {
+  const syntax = commentSyntax(file);
+  if (!syntax || !docsRoot) return [];
+  const re = new RegExp(`(?<![A-Za-z0-9_.\\-/])${escapeWord(docsRoot)}/[^\\s"'\`<>)\\]]*`, "g");
+  const out = [];
+  for (const { line, text: comment } of commentTexts(text, syntax)) {
+    for (const m of comment.matchAll(re)) out.push({ line, match: m[0].replace(/[.,;:!?]+$/, "") });
+  }
+  return out;
+}
+
+/** The source-refs check: every tracked file of the repository at `cwd` outside `docsRoot` with a known comment syntax. */
+function checkSourceRefs({ cwd, docsRoot }) {
+  const ls = spawnSync("git", ["ls-files", "-z"], { cwd, maxBuffer: 256 * 1024 * 1024 });
+  if (ls.error || ls.status !== 0) {
+    throw new UsageError(
+      `git ls-files failed in ${cwd}: ${ls.error?.message ?? ls.stderr.toString().trim()}`,
+    );
+  }
+  const found = [];
+  let read = 0;
+  for (const file of ls.stdout.toString("utf8").split("\0").filter(Boolean)) {
+    if (file.startsWith(`${docsRoot}/`) || !commentSyntax(file)) continue;
+    const full = join(cwd, file);
+    // A symlink, a submodule or a file deleted from the work tree is not read.
+    if (!lstatSync(full, { throwIfNoEntry: false })?.isFile()) continue;
+    const data = readFileSync(full);
+    if (data.subarray(0, 8192).includes(0)) continue;
+    read++;
+    for (const h of sourceRefHits(data.toString("utf8"), file, docsRoot)) {
+      found.push(
+        `${file}:${h.line}: comment points at ${h.match} (say it in the comment itself, or let the page name this file; see README)`,
+      );
+    }
+  }
+  return { found, read };
+}
+
 // -------------------------------------------------------------- markdownlint
 
 // `<file>:<line>[:<column>] error <rule> <description>`, on stderr.
@@ -784,6 +884,7 @@ function run(argv, env, cwd, log, error, lint) {
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
     checks.push({ name: "access", found: [], ok: "no docs folder, nothing checked" });
     checks.push({ name: "privacy", found: [], ok: "no docs folder, nothing checked" });
+    checks.push({ name: "source-refs", found: [], ok: "no docs folder, nothing checked" });
   } else {
     const access = checkAccess({ docsRoot });
     checks.push({
@@ -800,6 +901,16 @@ function run(argv, env, cwd, log, error, lint) {
       ok: `${privacy.pages} pages, no finding`,
       bad: (n) =>
         `${n} finding(s). Public pages name no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), move the detail to a page below internal/, or add a public host to privacy-allow.`,
+    });
+    // The docs folder as git names it: relative to the repository root, forward slashes, no trailing slash.
+    const docsName = relative(cwd, docsRoot).split(sep).join("/");
+    const refs = checkSourceRefs({ cwd, docsRoot: docsName });
+    checks.push({
+      name: "source-refs",
+      found: refs.found,
+      ok: `${refs.read} files read, no comment points into ${docsName}/`,
+      bad: (n) =>
+        `${n} comment(s) point into ${docsName}/. Source comments do not point into the docs folder: pages move and the pointer goes stale. Say it in the comment itself, or let the page name the source file as a code-font path from the repository root.`,
     });
   }
   let failed = false;
