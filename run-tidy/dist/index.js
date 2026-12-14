@@ -1,8 +1,8 @@
-import { createRequire as __WEBPACK_EXTERNAL_createRequire } from "module";
+import { appendFile as __WEBPACK_EXTERNAL_MODULE_node_fs_promises_4a3ebc43_appendFile__ } from "node:fs/promises";
 /******/ var __webpack_modules__ = ({
 
-/***/ 251:
-/***/ (function(module) {
+/***/ 251
+(module) {
 
 /**
   * This file contains the Bottleneck library (MIT), compiled to ES2017, and without Clustering support.
@@ -1529,7 +1529,7 @@ import { createRequire as __WEBPACK_EXTERNAL_createRequire } from "module";
 })));
 
 
-/***/ })
+/***/ }
 
 /******/ });
 /************************************************************************/
@@ -1568,9 +1568,8 @@ import { createRequire as __WEBPACK_EXTERNAL_createRequire } from "module";
 /******/ if (typeof __nccwpck_require__ !== 'undefined') __nccwpck_require__.ab = decodeURIComponent(new URL('.', import.meta.url).pathname).slice(import.meta.url.match(/^file:\/\/\/\w:/) ? 1 : 0, -1) + "/";
 /******/ 
 /************************************************************************/
-var __webpack_exports__ = {};
 
-;// CONCATENATED MODULE: ./tidy-core/src/inputs.ts
+;// ./tidy-core/src/inputs.ts
 /** An invalid input; the message names the input and the value it got. */
 class InputError extends Error {
 }
@@ -1625,7 +1624,7 @@ function parseWholeNumber(env, name, min, max) {
     return number;
 }
 
-;// CONCATENATED MODULE: ./tidy-core/src/output.ts
+;// ./tidy-core/src/output.ts
 /** The default sink: one line on stdout. */
 const stdoutSink = (line) => {
     process.stdout.write(`${line}\n`);
@@ -1644,7 +1643,7 @@ function createOutput(sink = stdoutSink) {
     };
 }
 
-;// CONCATENATED MODULE: ./tidy-core/src/errors.ts
+;// ./tidy-core/src/errors.ts
 /** The HTTP status of an Octokit error, or `undefined` for any other error. */
 function statusOf(err) {
     if (typeof err === "object" && err !== null && "status" in err) {
@@ -1661,9 +1660,9 @@ function describeError(err) {
     return status !== undefined ? `HTTP ${String(status)}: ${message}` : message;
 }
 
-;// CONCATENATED MODULE: external "node:fs/promises"
-const promises_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:fs/promises");
-;// CONCATENATED MODULE: ./tidy-core/src/summary.ts
+;// external "node:fs/promises"
+
+;// ./tidy-core/src/summary.ts
 
 
 /**
@@ -1675,14 +1674,16 @@ async function appendStepSummary(path, markdown, warning) {
     if (!path)
         return;
     try {
-        await (0,promises_namespaceObject.appendFile)(path, `${markdown}\n`, "utf8");
+        await __WEBPACK_EXTERNAL_MODULE_node_fs_promises_4a3ebc43_appendFile__(path, `${markdown}\n`, "utf8");
     }
     catch (err) {
         warning(`Could not write the step summary: ${describeError(err)}`);
     }
 }
 
-;// CONCATENATED MODULE: ./registry/manifest.ts
+;// ./registry/manifest.ts
+/* unused harmony import specifier */ var requestWithRetry;
+/* unused harmony import specifier */ var classifyStatus;
 
 
 const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
@@ -1780,7 +1781,7 @@ async function resolveManifest(registryPath, token, reference, options = {}) {
     };
 }
 
-;// CONCATENATED MODULE: ./registry/auth.ts
+;// ./registry/auth.ts
 class RegistryAuthError extends Error {
     status;
     constructor(message, status) {
@@ -1825,7 +1826,7 @@ async function getRegistryToken(githubToken, name, options = {}) {
     return body.token;
 }
 
-;// CONCATENATED MODULE: ./node_modules/universal-user-agent/index.js
+;// ./node_modules/universal-user-agent/index.js
 function getUserAgent() {
   if (typeof navigator === "object" && "userAgent" in navigator) {
     return navigator.userAgent;
@@ -1840,7 +1841,7 @@ function getUserAgent() {
   return "<environment undetectable>";
 }
 
-;// CONCATENATED MODULE: ./node_modules/before-after-hook/lib/register.js
+;// ./node_modules/before-after-hook/lib/register.js
 // @ts-check
 
 function register(state, name, method, options) {
@@ -1869,7 +1870,7 @@ function register(state, name, method, options) {
   });
 }
 
-;// CONCATENATED MODULE: ./node_modules/before-after-hook/lib/add.js
+;// ./node_modules/before-after-hook/lib/add.js
 // @ts-check
 
 function addHook(state, kind, name, hook) {
@@ -1917,7 +1918,7 @@ function addHook(state, kind, name, hook) {
   });
 }
 
-;// CONCATENATED MODULE: ./node_modules/before-after-hook/lib/remove.js
+;// ./node_modules/before-after-hook/lib/remove.js
 // @ts-check
 
 function removeHook(state, name, method) {
@@ -1938,7 +1939,7 @@ function removeHook(state, name, method) {
   state.registry[name].splice(index, 1);
 }
 
-;// CONCATENATED MODULE: ./node_modules/before-after-hook/index.js
+;// ./node_modules/before-after-hook/index.js
 // @ts-check
 
 
@@ -1985,7 +1986,7 @@ function Collection() {
 
 /* harmony default export */ const before_after_hook = ({ Singular, Collection });
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/endpoint/dist-bundle/index.js
+;// ./node_modules/@octokit/endpoint/dist-bundle/index.js
 // pkg/dist-src/defaults.js
 
 
@@ -2331,7 +2332,7 @@ function withDefaults(oldDefaults, newDefaults) {
 var endpoint = withDefaults(null, DEFAULTS);
 
 
-;// CONCATENATED MODULE: ./node_modules/content-type/dist/index.js
+;// ./node_modules/content-type/dist/index.js
 /*!
  * content-type
  * Copyright(c) 2015 Douglas Christopher Wilson
@@ -2625,7 +2626,7 @@ function unescapeQuotedPairs(str, start, end) {
     return result + str.slice(start, end);
 }
 //# sourceMappingURL=index.js.map
-;// CONCATENATED MODULE: ./node_modules/json-with-bigint/json-with-bigint.js
+;// ./node_modules/json-with-bigint/json-with-bigint.js
 const intRegex = /^-?\d+$/;
 const noiseValue = /^-?\d+n+$/; // Noise - strings that match the custom format before being converted to it
 const originalStringify = JSON.stringify;
@@ -3226,7 +3227,7 @@ const JSONParse = (text, reviver) => {
 
 
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/request-error/dist-src/index.js
+;// ./node_modules/@octokit/request-error/dist-src/index.js
 class RequestError extends Error {
   name;
   /**
@@ -3267,7 +3268,7 @@ class RequestError extends Error {
 }
 
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/request/dist-bundle/index.js
+;// ./node_modules/@octokit/request/dist-bundle/index.js
 // pkg/dist-src/index.js
 
 
@@ -3474,7 +3475,7 @@ var request = dist_bundle_withDefaults(endpoint, defaults_default);
 /* v8 ignore next -- @preserve */
 /* v8 ignore else -- @preserve */
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/graphql/dist-bundle/index.js
+;// ./node_modules/@octokit/graphql/dist-bundle/index.js
 // pkg/dist-src/index.js
 
 
@@ -3605,7 +3606,7 @@ function withCustomRequest(customRequest) {
 
 /* v8 ignore if -- @preserve */
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/auth-token/dist-bundle/index.js
+;// ./node_modules/@octokit/auth-token/dist-bundle/index.js
 // pkg/dist-src/is-jwt.js
 var b64url = "(?:[a-zA-Z0-9_-]+)";
 var sep = "\\.";
@@ -3660,11 +3661,11 @@ var createTokenAuth = function createTokenAuth2(token) {
 };
 
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/core/dist-src/version.js
+;// ./node_modules/@octokit/core/dist-src/version.js
 const version_VERSION = "7.0.8";
 
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/core/dist-src/index.js
+;// ./node_modules/@octokit/core/dist-src/index.js
 
 
 
@@ -3805,7 +3806,7 @@ class Octokit {
 }
 
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/plugin-paginate-rest/dist-bundle/index.js
+;// ./node_modules/@octokit/plugin-paginate-rest/dist-bundle/index.js
 // pkg/dist-src/version.js
 var plugin_paginate_rest_dist_bundle_VERSION = "0.0.0-development";
 
@@ -4229,7 +4230,7 @@ paginateRest.VERSION = plugin_paginate_rest_dist_bundle_VERSION;
 
 // EXTERNAL MODULE: ./node_modules/bottleneck/light.js
 var light = __nccwpck_require__(251);
-;// CONCATENATED MODULE: ./node_modules/@octokit/plugin-retry/dist-bundle/index.js
+;// ./node_modules/@octokit/plugin-retry/dist-bundle/index.js
 // pkg/dist-src/version.js
 var plugin_retry_dist_bundle_VERSION = "0.0.0-development";
 
@@ -4312,7 +4313,7 @@ function retry(octokit, octokitOptions) {
 retry.VERSION = plugin_retry_dist_bundle_VERSION;
 
 
-;// CONCATENATED MODULE: ./node_modules/@octokit/plugin-throttling/dist-bundle/index.js
+;// ./node_modules/@octokit/plugin-throttling/dist-bundle/index.js
 // pkg/dist-src/index.js
 
 
@@ -4554,7 +4555,7 @@ throttling.VERSION = plugin_throttling_dist_bundle_VERSION;
 throttling.triggersNotification = triggersNotification;
 
 
-;// CONCATENATED MODULE: ./registry/packages.ts
+;// ./registry/packages.ts
 
 
 
@@ -4696,7 +4697,7 @@ async function deletePackage(octokit, org, name) {
     }
 }
 
-;// CONCATENATED MODULE: ./registry/index.ts
+;// ./registry/index.ts
 
 
 
@@ -4705,7 +4706,7 @@ async function deletePackage(octokit, org, name) {
 
 
 
-;// CONCATENATED MODULE: ./tidy-core/src/github.ts
+;// ./tidy-core/src/github.ts
 
 
 const DEFAULT_API_URL = "https://api.github.com";
@@ -4732,14 +4733,14 @@ function encodePathSegments(path) {
     return path.split("/").map(encodeURIComponent).join("/");
 }
 
-;// CONCATENATED MODULE: ./tidy-core/src/index.ts
+;// ./tidy-core/src/index.ts
 
 
 
 
 
 
-;// CONCATENATED MODULE: ./run-tidy/src/github.ts
+;// ./run-tidy/src/github.ts
 
 const RUNS_ROUTE = "GET /repos/{owner}/{repo}/actions/runs";
 function str(value) {
@@ -4838,7 +4839,7 @@ async function deleteRun(octokit, repository, runId) {
     }
 }
 
-;// CONCATENATED MODULE: ./run-tidy/src/inputs.ts
+;// ./run-tidy/src/inputs.ts
 
 
 /** Largest `retain-days` (100 years); a far larger value overflows the cutoff Date. */
@@ -4860,7 +4861,7 @@ function parseInputs(env) {
     };
 }
 
-;// CONCATENATED MODULE: ./run-tidy/src/judge.ts
+;// ./run-tidy/src/judge.ts
 /** Newest first: `created_at` descending, the higher run id first on a tie. */
 function newestFirst(a, b) {
     const delta = (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0);
@@ -4910,7 +4911,7 @@ function judgeRuns(runs, options) {
     return verdicts;
 }
 
-;// CONCATENATED MODULE: ./run-tidy/src/report.ts
+;// ./run-tidy/src/report.ts
 const COLUMNS = [
     { header: "Seen", value: (w) => w.seen },
     { header: "Old", value: (w) => w.old },
@@ -4991,7 +4992,7 @@ function renderSummary(report) {
     return lines.join("\n");
 }
 
-;// CONCATENATED MODULE: ./run-tidy/src/main.ts
+;// ./run-tidy/src/main.ts
 
 
 
@@ -5137,7 +5138,7 @@ async function main(opts) {
     return 0;
 }
 
-;// CONCATENATED MODULE: ./run-tidy/src/index.ts
+;// ./run-tidy/src/index.ts
 
 
 // No top-level await: ncc bundles to CommonJS.
