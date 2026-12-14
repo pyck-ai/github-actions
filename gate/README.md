@@ -10,7 +10,7 @@
 
 One pass/fail verdict for a workflow's jobs, to use as the single required status check of a branch ruleset.
 
-A plain JavaScript action (`node24`, no dependencies, no build step). The checker is [`check.mjs`](./check.mjs); the input is declared in [`action.yml`](./action.yml).
+A plain JavaScript action (`node24`, no dependencies, no build step). The checker is `gate/check.mjs`; the input is declared in `gate/action.yml`.
 
 ## Usage
 

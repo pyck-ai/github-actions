@@ -9,7 +9,7 @@
 
 Runs each pushed image's own `verify.sh` inside that exact image, so an unverified image never ships green.
 
-A plain-bash composite action, not a CLI. Inputs and defaults live in [`action.yml`](./action.yml); the script's argument contract is the header of [`run.sh`](./run.sh).
+A plain-bash composite action, not a CLI. Inputs and defaults live in `verify-image/action.yml`; the script's argument contract is the header of `verify-image/run.sh`.
 
 ## Inputs
 

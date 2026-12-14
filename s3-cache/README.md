@@ -13,7 +13,7 @@
 
 A drop-in for `actions/cache` that stores the cache on the pyck runners' in-cluster S3 server instead of GitHub's cache service. The runners measured about 13 MB/s from GitHub's service; the in-cluster server is RustFS on local NVMe in the same cluster.
 
-A composite action over [runs-on/cache](https://github.com/runs-on/cache) (the pinned commit is in [`action.yml`](./action.yml)). The settings check is [`check.sh`](./check.sh). Use it instead of `actions/cache` and instead of the `cache:` input of `setup-node`, `setup-go` and `setup-python`.
+A composite action over [runs-on/cache](https://github.com/runs-on/cache) (the pinned commit is in `s3-cache/action.yml`). The settings check is `s3-cache/check.sh`. Use it instead of `actions/cache` and instead of the `cache:` input of `setup-node`, `setup-go` and `setup-python`.
 
 ## Usage
 
@@ -32,9 +32,9 @@ When you use this action, turn the built-in cache off, or both caches run: `cach
 
 ## Inputs and outputs
 
-[`action.yml`](./action.yml) owns the inputs, their defaults and the outputs. What it does not say:
+`s3-cache/action.yml` owns the inputs, their defaults and the outputs. What it does not say:
 
-- `endpoint`, `bucket`, `access-key-id` and `secret-access-key` default to empty, and an empty input falls back to the runner pool's variable: `PYCK_CACHE_ENDPOINT`, `PYCK_CACHE_BUCKET`, `PYCK_CACHE_ACCESS_KEY_ID` and `PYCK_CACHE_SECRET_ACCESS_KEY`. An input wins. [`check.sh`](./check.sh) reads them, because the `env` context of a workflow does not hold the runner's own environment. No default is baked into the action, see [Isolation](#isolation). When one is still missing (a runner outside the pool, with no input), the action warns and does nothing.
+- `endpoint`, `bucket`, `access-key-id` and `secret-access-key` default to empty, and an empty input falls back to the runner pool's variable: `PYCK_CACHE_ENDPOINT`, `PYCK_CACHE_BUCKET`, `PYCK_CACHE_ACCESS_KEY_ID` and `PYCK_CACHE_SECRET_ACCESS_KEY`. An input wins. `s3-cache/check.sh` reads them, because the `env` context of a workflow does not hold the runner's own environment. No default is baked into the action, see [Isolation](#isolation). When one is still missing (a runner outside the pool, with no input), the action warns and does nothing.
 - `mode: restore` and `mode: save` are `actions/cache/restore` and `actions/cache/save`: restore in one job, save in another, or save even when a later step fails. `restore-keys` and `lookup-only` do not apply to `save`.
 - `cache-hit` is `true` on an exact match, `false` on a `restore-keys` match, and empty on a miss, as in `actions/cache`. `cache-matched-key` is set in `mode: restore` only, because the combined `runs-on/cache` action has no such output.
 - `read-endpoint` (default `PYCK_CACHE_READ_ENDPOINT`, which may be unset) is the node-local read cache, used only for a restore in `mode: restore` that downloads. Saves, `lookup-only` and `mode: restore-save` use `endpoint`. The read cache is an nginx in front of the cache server that caches presigned object GETs and nothing else: a listing (how an entry is found), a save and a GET signed in headers pass through to the server. Many jobs on one node that restore the same entry then cross the server's link once, not once per job. A piece is served for an hour after it was fetched, even when the entry was deleted meanwhile; entries are written once, so that is harmless. The design lives in the deployment repository.

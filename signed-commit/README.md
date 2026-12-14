@@ -11,7 +11,7 @@
 
 Commits the staged changes to a branch through GitHub's GraphQL API, so GitHub signs the commit for the GitHub App that owns the token.
 
-A plain JavaScript action (`node24`, no dependencies, no build step). The code is [`commit.mjs`](./commit.mjs); the inputs and outputs are declared in [`action.yml`](./action.yml).
+A plain JavaScript action (`node24`, no dependencies, no build step). The code is `signed-commit/commit.mjs`; the inputs and outputs are declared in `signed-commit/action.yml`.
 
 ## Usage
 

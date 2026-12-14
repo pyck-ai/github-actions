@@ -9,7 +9,7 @@
 
 Checks a docs folder: sentence-case headings, no links to the company guidelines, no github.com links to files of the repository itself, markdownlint, an `access` front matter key that keeps internal pages apart from the public ones, and a `privacy` check that keeps private hosts, addresses and environment names out of the public pages.
 
-A plain JavaScript action (`node24`, no dependencies, no build step). The checker is [`check.mjs`](./check.mjs); its header owns the local invocation. The first two checks are adapted from [pyck-ai/docs-poc](https://github.com/pyck-ai/docs-poc) at `9ec8c73` (directory mode of `check-headings.mjs` and `check-guideline-links.mjs`). markdownlint runs `markdownlint-cli2@0.23.1` through the first of these that exists: `bunx` on `PATH`; the `npx` that ships with the Node running the action (started as `<that node> npx-cli.js`, so a `node` on `PATH` that is really bun does not matter); `npx` on `PATH`. A runner image with `bun` but no `npx` therefore works. If none starts, the error names what was tried. The action needs network access the first time it runs on a runner.
+A plain JavaScript action (`node24`, no dependencies, no build step). The checker is `docs-check/check.mjs`; its header owns the local invocation. The first two checks are adapted from [pyck-ai/docs-poc](https://github.com/pyck-ai/docs-poc) at `9ec8c73` (directory mode of `check-headings.mjs` and `check-guideline-links.mjs`). markdownlint runs `markdownlint-cli2@0.23.1` through the first of these that exists: `bunx` on `PATH`; the `npx` that ships with the Node running the action (started as `<that node> npx-cli.js`, so a `node` on `PATH` that is really bun does not matter); `npx` on `PATH`. A runner image with `bun` but no `npx` therefore works. If none starts, the error names what was tried. The action needs network access the first time it runs on a runner.
 
 ## Usage
 
@@ -25,7 +25,7 @@ A plain JavaScript action (`node24`, no dependencies, no build step). The checke
     privacy-deny: .github/privacy-deny.txt # optional
 ```
 
-Inputs (`path`, `extra-words`, `markdownlint-config`, `docs-root`, `privacy-allow`, `privacy-deny`) and their defaults are in [`action.yml`](./action.yml). `extra-words` is a file of proper nouns and product names that keep their capital letter in a heading, one word or phrase per line, `#` starts a comment; it adds to the list in [`heading-words.txt`](./heading-words.txt). `markdownlint-config` replaces the shipped [`markdownlint-cli2.yaml`](./markdownlint-cli2.yaml) (MD013, MD041 and MD060 off) as a whole; it does not merge with it.
+Inputs (`path`, `extra-words`, `markdownlint-config`, `docs-root`, `privacy-allow`, `privacy-deny`) and their defaults are in `docs-check/action.yml`. `extra-words` is a file of proper nouns and product names that keep their capital letter in a heading, one word or phrase per line, `#` starts a comment; it adds to the list in `docs-check/heading-words.txt`. `markdownlint-config` replaces the shipped `docs-check/markdownlint-cli2.yaml` (MD013, MD041 and MD060 off) as a whole; it does not merge with it.
 
 ## Rules
 

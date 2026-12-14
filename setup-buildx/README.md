@@ -35,7 +35,7 @@ steps:
 
 ## Inputs and outputs
 
-The action has no inputs: the two paths need none, and a driver or a BuildKit flag for the fallback belongs to a workflow that sets buildx up itself. [`action.yml`](./action.yml) owns the outputs, which are the ones `docker/setup-buildx-action` documents and not deprecated:
+The action has no inputs: the two paths need none, and a driver or a BuildKit flag for the fallback belongs to a workflow that sets buildx up itself. `setup-buildx/action.yml` owns the outputs, which are the ones `docker/setup-buildx-action` documents and not deprecated:
 
 - `name` is the builder's name: `BUILDX_BUILDER` on a pyck runner, a generated `builder-<uuid>` elsewhere.
 - `driver` is the builder's driver: `remote` on a pyck runner, `docker-container` elsewhere.
@@ -71,4 +71,4 @@ From `docker/setup-buildx-action`: replace its `uses:` line. The action takes no
 
 ## Development
 
-`dist/` is committed, minified (`ncc build -m`, because the toolkit makes the unminified bundle 5 MB) and `task ci` fails when it is stale: after changing `src/` or a dependency, run `task generate` and commit `dist/`. The tests mock the toolkit and `@actions/core`; none runs docker. A new version of `@docker/actions-toolkit` reaches the action through Renovate, which rebuilds `dist/`. When upstream's `src/main.ts` changes in a way that matters here, compare it with [`src/main.ts`](./src/main.ts) and move the commit named in [docs/sources.md](../docs/sources.md).
+`dist/` is committed, minified (`ncc build -m`, because the toolkit makes the unminified bundle 5 MB) and `task ci` fails when it is stale: after changing `src/` or a dependency, run `task generate` and commit `dist/`. The tests mock the toolkit and `@actions/core`; none runs docker. A new version of `@docker/actions-toolkit` reaches the action through Renovate, which rebuilds `dist/`. When upstream's `src/main.ts` changes in a way that matters here, compare it with `src/main.ts` (`setup-buildx/src/main.ts`) and move the commit named in [docs/sources.md](../docs/sources.md).

@@ -14,7 +14,7 @@
 
 Sets up Go on the pyck runners in one step: the Go version, the build cache and the shared module cache. A workflow uses this action instead of `actions/setup-go` plus a cache step.
 
-A composite action over [`s3-cache`](../s3-cache/README.md) and `actions/setup-go` (pinned by commit in [`action.yml`](./action.yml)). The logic is in three scripts: [`env.sh`](./env.sh) (which runner), [`go-version.sh`](./go-version.sh) (is the runner's Go enough) and [`keys.sh`](./keys.sh) (the cache keys). The inputs and outputs are declared in `action.yml`.
+A composite action over [`s3-cache`](../s3-cache/README.md) and `actions/setup-go` (pinned by commit in `setup-go/action.yml`). The logic is in three scripts: `setup-go/env.sh` (which runner), `setup-go/go-version.sh` (is the runner's Go enough) and `setup-go/keys.sh` (the cache keys). The inputs and outputs are declared in `action.yml`.
 
 The runner pool provides the cache server and its key pair as environment variables (`PYCK_RUNNER`, `PYCK_CACHE_*`), so the workflow passes no secret. The action sets no `GOPROXY` and no `GOPRIVATE`: the pool sets `GOPRIVATE` on every pod and `GOPROXY` on the pools that have a proxy, and anywhere else Go uses its default proxy, `proxy.golang.org`.
 
@@ -78,7 +78,7 @@ lint:
 
 ## Inputs and outputs
 
-[`action.yml`](./action.yml) owns the inputs, their defaults and the outputs. What it does not say:
+`setup-go/action.yml` owns the inputs, their defaults and the outputs. What it does not say:
 
 - `modcache` has three values. `restore-save` (default) restores the module cache in this step and saves it in the post step when the exact key did not exist: one step, for a repository without a split into jobs. `restore` only restores, through the node-local read cache when the pool has one (`PYCK_CACHE_READ_ENDPOINT`): all jobs read one entry, so it crosses the cache server's link once per node, not once per job. `save` is for the one job per run that makes the entry: it looks the key up (nothing is downloaded on a hit), and on a miss restores the best other entry (through the cache server, not the read cache), runs `download-command` and saves. That job caches no build cache.
 - The module key does not include the commit, so one entry serves every push of a ref until a go.sum changes. The build cache key does, so every push saves a new entry that the next push restores.
@@ -89,7 +89,7 @@ lint:
 ## How it decides
 
 1. **Runner.** `PYCK_RUNNER=<pool marker>` marks a pyck runner. Without it, see [Off the pyck runners](#off-the-pyck-runners).
-2. **Go version.** [`go-version.sh`](./go-version.sh) reads `go-version-file` (`go.mod` by default, or `go.work`), takes its `toolchain` line, or its `go` line without one, and compares it with the runner's Go. When the runner's is as new, it is used as it is. Otherwise `actions/setup-go` installs the version, with `cache: false` because `s3-cache` caches instead. A pre-release on either side (`1.28rc1`) counts as not satisfied, so `actions/setup-go` decides.
+2. **Go version.** `setup-go/go-version.sh` reads `go-version-file` (`go.mod` by default, or `go.work`), takes its `toolchain` line, or its `go` line without one, and compares it with the runner's Go. When the runner's is as new, it is used as it is. Otherwise `actions/setup-go` installs the version, with `cache: false` because `s3-cache` caches instead. A pre-release on either side (`1.28rc1`) counts as not satisfied, so `actions/setup-go` decides.
 3. **Directories.** `go env GOCACHE` and `go env GOMODCACHE`, run in the runner's temp directory with `GOTOOLCHAIN=local`. Inside a module whose `go.mod` asks for a newer Go than the image has, `go env` would first download that toolchain into GOMODCACHE as read-only files; the module cache restore then fails on every one of them ("Cannot open: File exists", tar exit 2), the entry counts as a miss, and each job downloads and uploads 1 to 2 GB for nothing. pyck measured this on all 7 jobs it sampled from runs on 2026-11-24 to 27 in the org's own platform repository.
 4. **Caches.** Two `s3-cache` calls, below.
 
@@ -124,4 +124,4 @@ Without `PYCK_RUNNER=<pool marker>` (`ubuntu-latest`, a fork's runner) the actio
 - A cache server problem never fails the job: see [s3-cache](../s3-cache/README.md#behaviour). Without a key pair (a fork's pull request on a pool that withholds it), each cache warns and the job runs without it.
 - The three scripts fail the step on a setup mistake: a `go-version-file` that does not exist or has no `go` line, a `cache-key-prefix`, `variant` or `modcache-scope` with a character outside letters, digits, `.`, `_`, `/` and `-`, or an unknown `modcache` value.
 - The module cache step is an `s3-cache` call inside this composite action. Its post step (the save in `restore-save`) runs when the job ends, like any composite's nested post step. This has not run on a real runner yet; the first workflow that uses the action confirms it.
-- `s3-cache` is referenced by commit sha from `pyck-ai/github-actions`, so a change to `s3-cache` reaches `setup-go` by bumping the sha in [`action.yml`](./action.yml) (all four calls, the test checks they are equal).
+- `s3-cache` is referenced by commit sha from `pyck-ai/github-actions`, so a change to `s3-cache` reaches `setup-go` by bumping the sha in `setup-go/action.yml` (all four calls, the test checks they are equal).

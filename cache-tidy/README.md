@@ -11,9 +11,9 @@
 - [Limitations](#limitations)
 -->
 
-Deletes the GitHub Actions caches of the repository the workflow runs in that no run can read any more. Run it through the [`tidy-repo.yml`](../.github/workflows/tidy-repo.yml) reusable workflow, or as a step with `uses: pyck-ai/github-actions/cache-tidy@<sha>`.
+Deletes the GitHub Actions caches of the repository the workflow runs in that no run can read any more. Run it through the `.github/workflows/tidy-repo.yml` reusable workflow, or as a step with `uses: pyck-ai/github-actions/cache-tidy@<sha>`.
 
-A bundled `node24` action (`dist/` is committed), built on [tidy-core](../tidy-core/README.md). It needs no checkout, no git binary and no Docker. It talks to the GitHub API only. Inputs and defaults live in [`action.yml`](./action.yml).
+A bundled `node24` action (`dist/` is committed), built on [tidy-core](../tidy-core/README.md). It needs no checkout, no git binary and no Docker. It talks to the GitHub API only. Inputs and defaults live in `cache-tidy/action.yml`.
 
 ## Why
 

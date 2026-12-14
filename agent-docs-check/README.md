@@ -12,7 +12,7 @@
 
 Keeps agent-facing docs inside their budgets: sizes, managed tables of contents, skill frontmatter and links.
 
-A plain JavaScript action (`node24`, no dependencies, no build step). It reads `git ls-files` (plus untracked, not ignored files) when the path is a git work tree, otherwise walks the directory. The checker is [`check.mjs`](./check.mjs); its header owns the local invocation.
+A plain JavaScript action (`node24`, no dependencies, no build step). It reads `git ls-files` (plus untracked, not ignored files) when the path is a git work tree, otherwise walks the directory. The checker is `agent-docs-check/check.mjs`; its header owns the local invocation.
 
 ## Usage
 
@@ -23,7 +23,7 @@ A plain JavaScript action (`node24`, no dependencies, no build step). It reads `
     profile: repo # or central
 ```
 
-Inputs (`path`, `profile`, `check-urls`, `fix`, `require-skill-harness`, `pyck-home`) and their defaults are in [`action.yml`](./action.yml). Use `profile: central` for `pyck-ai/guidelines`, whose root `AGENTS.md` is the org-wide one. `require-skill-harness` (locally `--require-skill-harness`) makes a missing `metadata.harness` an error; see `skill-harness`. `pyck-home` (or the `PYCK_HOME` environment variable locally) is where `~/.pyck/<repo>` paths into other repos resolve; the default is `$HOME/.pyck`.
+Inputs (`path`, `profile`, `check-urls`, `fix`, `require-skill-harness`, `pyck-home`) and their defaults are in `agent-docs-check/action.yml`. Use `profile: central` for `pyck-ai/guidelines`, whose root `AGENTS.md` is the org-wide one. `require-skill-harness` (locally `--require-skill-harness`) makes a missing `metadata.harness` an error; see `skill-harness`. `pyck-home` (or the `PYCK_HOME` environment variable locally) is where `~/.pyck/<repo>` paths into other repos resolve; the default is `$HOME/.pyck`.
 
 ## Rules
 

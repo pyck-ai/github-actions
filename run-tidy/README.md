@@ -11,9 +11,9 @@
 - [Limitations](#limitations)
 -->
 
-Deletes the old workflow runs of the repository the workflow runs in. Run it through the [`tidy-repo.yml`](../.github/workflows/tidy-repo.yml) reusable workflow, or as a step with `uses: pyck-ai/github-actions/run-tidy@<sha>`.
+Deletes the old workflow runs of the repository the workflow runs in. Run it through the `.github/workflows/tidy-repo.yml` reusable workflow, or as a step with `uses: pyck-ai/github-actions/run-tidy@<sha>`.
 
-A bundled `node24` action (`dist/` is committed), built on [tidy-core](../tidy-core/README.md) like [branch-tidy](../branch-tidy/README.md). It needs no checkout, no git binary and no Docker, and talks to the GitHub API only. Inputs and defaults live in [`action.yml`](./action.yml).
+A bundled `node24` action (`dist/` is committed), built on [tidy-core](../tidy-core/README.md) like [branch-tidy](../branch-tidy/README.md). It needs no checkout, no git binary and no Docker, and talks to the GitHub API only. Inputs and defaults live in `run-tidy/action.yml`.
 
 ## Inputs
 

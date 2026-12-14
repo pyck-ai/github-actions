@@ -10,9 +10,9 @@
 - [Limitations](#limitations)
 -->
 
-Deletes the stale branches of the repository the workflow runs in. Run it through the [`tidy-repo.yml`](../.github/workflows/tidy-repo.yml) reusable workflow, or as a step with `uses: pyck-ai/github-actions/branch-tidy@<sha>`.
+Deletes the stale branches of the repository the workflow runs in. Run it through the `.github/workflows/tidy-repo.yml` reusable workflow, or as a step with `uses: pyck-ai/github-actions/branch-tidy@<sha>`.
 
-A bundled `node24` action (`dist/` is committed). It needs no checkout, no git binary and no Docker, so it runs on runners that reject Dockerfile actions. It talks to the GitHub API only. Inputs and defaults live in [`action.yml`](./action.yml).
+A bundled `node24` action (`dist/` is committed). It needs no checkout, no git binary and no Docker, so it runs on runners that reject Dockerfile actions. It talks to the GitHub API only. Inputs and defaults live in `branch-tidy/action.yml`.
 
 ## Inputs
 
@@ -55,7 +55,7 @@ The step summary shows the mode, the cutoff, the counts (seen, stale, kept per r
 
 ## Permissions
 
-`contents: write` to delete branches (listing needs `contents: read`) and `pull-requests: read` to list open pull requests. Rate limits are handled by the retry and throttling plugins of the shared Octokit client in [`registry/packages.ts`](../registry/packages.ts); the read side uses paginated list calls, never one call per branch.
+`contents: write` to delete branches (listing needs `contents: read`) and `pull-requests: read` to list open pull requests. Rate limits are handled by the retry and throttling plugins of the shared Octokit client in `registry/packages.ts`; the read side uses paginated list calls, never one call per branch.
 
 ## Limitations
 

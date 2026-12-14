@@ -22,9 +22,9 @@ Consumers call the reusable workflows and actions by commit SHA. The workflows a
 
 Out of the box, github-actions includes:
 
-- **`build-image.yml`**: builds a container image by digest, verifies the pushed digest, and only then applies tags. On runners with `runner-init` (the unprivileged runner pool) it builds on the runner's rootless BuildKit through the buildx remote driver, with arm64 built by BuildKit's own emulation; callers configure nothing. Each platform of a component builds in its own matrix leg, with its own build cache refs, and tags are created from all platforms' digests. With `reproducible: true` (that pool only) the same commit gives the same index digest, which the job computes before any tag is created and can compare with a digest pinned in the caller's repository (`pin-task`). Off by default. See [its header comment](./.github/workflows/build-image.yml).
-- **`tidy-repo.yml`**: deletes old workflow runs, closes stale issues and PRs, deletes stale branches and deletes caches nobody can read. See [its header comment](./.github/workflows/tidy-repo.yml).
-- **`tidy-ghcr.yml`**: runs GHCR retention through the `ghcr-tidy` action. See [its header comment](./.github/workflows/tidy-ghcr.yml).
+- **`build-image.yml`**: builds a container image by digest, verifies the pushed digest, and only then applies tags. On runners with `runner-init` (the unprivileged runner pool) it builds on the runner's rootless BuildKit through the buildx remote driver, with arm64 built by BuildKit's own emulation; callers configure nothing. Each platform of a component builds in its own matrix leg, with its own build cache refs, and tags are created from all platforms' digests. With `reproducible: true` (that pool only) the same commit gives the same index digest, which the job computes before any tag is created and can compare with a digest pinned in the caller's repository (`pin-task`). Off by default. See its header comment (`.github/workflows/build-image.yml`).
+- **`tidy-repo.yml`**: deletes old workflow runs, closes stale issues and PRs, deletes stale branches and deletes caches nobody can read. See its header comment (`.github/workflows/tidy-repo.yml`).
+- **`tidy-ghcr.yml`**: runs GHCR retention through the `ghcr-tidy` action. See its header comment (`.github/workflows/tidy-ghcr.yml`).
 - **`verify-image`**: runs each pushed image's own `verify.sh` inside that image. See [verify-image/README.md](./verify-image/README.md).
 - **`ghcr-tidy`**: plans and applies GHCR retention from a `.github/tidy-ghcr.yml` manifest. See [ghcr-tidy/README.md](./ghcr-tidy/README.md).
 - **`branch-tidy`**: deletes the stale branches of a repository, keeping protected, default and open-pull-request branches. See [branch-tidy/README.md](./branch-tidy/README.md).
@@ -52,7 +52,7 @@ jobs:
   # or, as a step: uses: pyck-ai/github-actions/verify-image@<sha>
 ```
 
-The caller owns `concurrency:`: the reusable workflows declare none (see the header comment of [build-image.yml](./.github/workflows/build-image.yml) for why).
+The caller owns `concurrency:`: the reusable workflows declare none (see the header comment of `.github/workflows/build-image.yml` for why).
 
 Work on this repository:
 
@@ -62,17 +62,17 @@ task ci            # run every check CI runs (also needs zizmor, ghalint and git
 task generate      # rebuild ghcr-tidy/dist/, branch-tidy/dist/, run-tidy/dist/, cache-tidy/dist/ and setup-buildx/dist/ (committed) after changing their src/
 ```
 
-Prerequisites: Node.js 22 or later (`engines` in [package.json](./package.json); CI runs 24), npm, [go-task](https://taskfile.dev), [zizmor](https://docs.zizmor.sh), [ghalint](https://github.com/suzuki-shunsuke/ghalint) and [gitleaks](https://github.com/gitleaks/gitleaks) (versions in [zizmor/action.yml](./zizmor/action.yml) and [gitleaks/action.yml](./gitleaks/action.yml); CI takes ghalint from the runner image, version in the runner image repository). `task check` runs the Node checks alone. Run `task --list` for every other command. For the inputs and behaviour of one action, see the README in its directory: [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [setup-buildx](./setup-buildx/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md).
+Prerequisites: Node.js 22 or later (`engines` in `package.json`; CI runs 24), npm, [go-task](https://taskfile.dev), [zizmor](https://docs.zizmor.sh), [ghalint](https://github.com/suzuki-shunsuke/ghalint) and [gitleaks](https://github.com/gitleaks/gitleaks) (versions in `zizmor/action.yml` and `gitleaks/action.yml`; CI takes ghalint from the runner image, version in the runner image repository). `task check` runs the Node checks alone. Run `task --list` for every other command. For the inputs and behaviour of one action, see the README in its directory: [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [setup-buildx](./setup-buildx/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md).
 
 ## Documentation
 
-- [build-image.yml](./.github/workflows/build-image.yml), [tidy-repo.yml](./.github/workflows/tidy-repo.yml), [tidy-ghcr.yml](./.github/workflows/tidy-ghcr.yml): header comments own the contract of each reusable workflow.
+- `.github/workflows/build-image.yml`, `.github/workflows/tidy-repo.yml`, `.github/workflows/tidy-ghcr.yml`: header comments own the contract of each reusable workflow.
 - [verify-image](./verify-image/README.md), [ghcr-tidy](./ghcr-tidy/README.md), [branch-tidy](./branch-tidy/README.md), [run-tidy](./run-tidy/README.md), [cache-tidy](./cache-tidy/README.md), [jev-check](./jev-check/README.md), [agent-docs-check](./agent-docs-check/README.md), [docs-check](./docs-check/README.md), [gate](./gate/README.md), [signed-commit](./signed-commit/README.md), [s3-cache](./s3-cache/README.md), [setup-go](./setup-go/README.md), [setup-buildx](./setup-buildx/README.md), [zizmor](./zizmor/README.md), [gitleaks](./gitleaks/README.md): inputs, behaviour and design of each action.
 - [registry](./registry/README.md): the shared TypeScript registry core that `ghcr-tidy` and `branch-tidy` bundle.
 - [tidy-core](./tidy-core/README.md): the shared TypeScript plumbing (inputs, output, step summary, API-client factory, test fake) that `branch-tidy`, `run-tidy` and `cache-tidy` bundle.
-- [ghcr-tidy/src/cli.ts](./ghcr-tidy/src/cli.ts): `ghcr-tidy` flags and exit codes.
-- [Taskfile.yml](./Taskfile.yml): the checks every change must pass (`task ci`; [ci.yml](./.github/workflows/ci.yml) runs its parts as parallel jobs), including the committed-bundle check.
-- [renovate.json5](./.github/renovate.json5): how dependency and image digests are kept current.
+- `ghcr-tidy/src/cli.ts`: `ghcr-tidy` flags and exit codes.
+- `Taskfile.yml`: the checks every change must pass (`task ci`; `.github/workflows/ci.yml` runs its parts as parallel jobs), including the committed-bundle check.
+- `.github/renovate.json5`: how dependency and image digests are kept current.
 
 ## Contributing
 
@@ -85,7 +85,7 @@ Version 0.1.0, pre-1.0: pin by SHA, not by branch. The repository is not publish
 
 ## License
 
-[Functional Source License 1.1, ALv2 Future License](./LICENSE) (FSL-1.1-ALv2).
+Functional Source License 1.1, ALv2 Future License (`LICENSE`, FSL-1.1-ALv2).
 
 ## Security
 

@@ -11,7 +11,7 @@
 
 Plans and applies GHCR retention for the packages named in a `.github/tidy-ghcr.yml` manifest, and verifies the registry after every deletion.
 
-A bundled `node24` action (`dist/` is committed). Run it directly through the [`tidy-ghcr.yml`](../.github/workflows/tidy-ghcr.yml) reusable workflow, or as a step with `uses: pyck-ai/github-actions/ghcr-tidy@<sha>` and the `args` input (see [`action.yml`](./action.yml)).
+A bundled `node24` action (`dist/` is committed). Run it directly through the `.github/workflows/tidy-ghcr.yml` reusable workflow, or as a step with `uses: pyck-ai/github-actions/ghcr-tidy@<sha>` and the `args` input (see `ghcr-tidy/action.yml`).
 
 ## Commands
 
@@ -23,13 +23,13 @@ ghcr-tidy apply --apply --budget <n> --delete-broken-roots   # + broken-root rem
 ghcr-tidy --help
 ```
 
-Flags: `ghcr-tidy --help`, backed by the argument parsing in [`src/cli.ts`](./src/cli.ts). Exit codes (`0` ok, `1` findings, `2` config error, `3` infrastructure error, `4` safety): the "Exit codes" block in the doc comment of [`src/cli.ts`](./src/cli.ts).
+Flags: `ghcr-tidy --help`, backed by the argument parsing in `ghcr-tidy/src/cli.ts`. Exit codes (`0` ok, `1` findings, `2` config error, `3` infrastructure error, `4` safety): the "Exit codes" block in the doc comment of `ghcr-tidy/src/cli.ts`.
 
 ## Config manifest
 
 The manifest is read from `.github/tidy-ghcr.yml` unless `--manifest <path>` names another file. The two earlier paths, `.github/ghcr-tidy.yml` and the root `.ghcr-tidy.yaml`, are still read, with a deprecation warning, when one of them is the only manifest; rename it to `.github/tidy-ghcr.yml`. If more than one of the three exists the run fails with a config error (exit `2`), because two manifests could disagree and this tool deletes things.
 
-The `.github/tidy-ghcr.yml` schema is closed: an unknown key is a hard error, because in a deletion tool a silently ignored config key produces a green run that did the wrong thing. The keys, their validation and defaults are documented in [`src/manifest/schema.ts`](./src/manifest/schema.ts). Package entries carry full package names; there is no repo-prefix concept to concatenate.
+The `.github/tidy-ghcr.yml` schema is closed: an unknown key is a hard error, because in a deletion tool a silently ignored config key produces a green run that did the wrong thing. The keys, their validation and defaults are documented in `ghcr-tidy/src/manifest/schema.ts`. Package entries carry full package names; there is no repo-prefix concept to concatenate.
 
 ## Retention
 
