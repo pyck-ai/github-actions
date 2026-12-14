@@ -17,7 +17,7 @@ A plain-bash composite action with no inputs. The pinned version and the sha256 
 ```yaml
 jobs:
   zizmor:
-    runs-on: [pyck-ai, firecracker, light]
+    runs-on: [<pool labels>, <size class>]
     permissions:
       contents: read
     steps:

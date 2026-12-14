@@ -37,7 +37,7 @@ When you use this action, turn the built-in cache off, or both caches run: `cach
 - `endpoint`, `bucket`, `access-key-id` and `secret-access-key` default to empty, and an empty input falls back to the runner pool's variable: `PYCK_CACHE_ENDPOINT`, `PYCK_CACHE_BUCKET`, `PYCK_CACHE_ACCESS_KEY_ID` and `PYCK_CACHE_SECRET_ACCESS_KEY`. An input wins. [`check.sh`](./check.sh) reads them, because the `env` context of a workflow does not hold the runner's own environment. No default is baked into the action, see [Isolation](#isolation). When one is still missing (a runner outside the pool, with no input), the action warns and does nothing.
 - `mode: restore` and `mode: save` are `actions/cache/restore` and `actions/cache/save`: restore in one job, save in another, or save even when a later step fails. `restore-keys` and `lookup-only` do not apply to `save`.
 - `cache-hit` is `true` on an exact match, `false` on a `restore-keys` match, and empty on a miss, as in `actions/cache`. `cache-matched-key` is set in `mode: restore` only, because the combined `runs-on/cache` action has no such output.
-- `read-endpoint` (default `PYCK_CACHE_READ_ENDPOINT`, which may be unset) is the node-local read cache, used only for a restore in `mode: restore` that downloads. Saves, `lookup-only` and `mode: restore-save` use `endpoint`. The read cache is an nginx in front of the cache server that caches presigned object GETs and nothing else: a listing (how an entry is found), a save and a GET signed in headers pass through to the server. Many jobs on one node that restore the same entry then cross the server's link once, not once per job. A piece is served for an hour after it was fetched, even when the entry was deleted meanwhile; entries are written once, so that is harmless. The design is `infrastructure/gha-cache-node` in pyck-ai/deployment.
+- `read-endpoint` (default `PYCK_CACHE_READ_ENDPOINT`, which may be unset) is the node-local read cache, used only for a restore in `mode: restore` that downloads. Saves, `lookup-only` and `mode: restore-save` use `endpoint`. The read cache is an nginx in front of the cache server that caches presigned object GETs and nothing else: a listing (how an entry is found), a save and a GET signed in headers pass through to the server. Many jobs on one node that restore the same entry then cross the server's link once, not once per job. A piece is served for an hour after it was fetched, even when the entry was deleted meanwhile; entries are written once, so that is harmless. The design lives in the deployment repository.
 - `endpoint` is also the knob for another cache server; it needs a bucket and credentials of its own.
 
 ## Examples
@@ -66,7 +66,7 @@ Go, with `go.sum` as the key. `go env` runs after `setup-go`, so `GOCACHE` and `
       go-${{ runner.os }}-
 ```
 
-The `github.sha` suffix makes every push a new key: the action saves only when the exact key is missing, so without it a branch saves once per `go.sum` and later pushes restore that old entry. pyck's own go-cache action explains the key shape in full: [`.github/actions/go-cache/action.yml`](https://github.com/pyck-ai/pyck/blob/main/.github/actions/go-cache/action.yml).
+The `github.sha` suffix makes every push a new key: the action saves only when the exact key is missing, so without it a branch saves once per `go.sum` and later pushes restore that old entry. The go-cache action of the platform repository (`.github/actions/go-cache/action.yml` there) explains the key shape in full.
 
 bun, keyed on the lockfile; `bun install` runs after the restore and finds its packages in the cache:
 
@@ -124,8 +124,8 @@ This repository is public, so the action carries no endpoint, bucket or credenti
 
 Two things must be true before the customer organization is isolated from pyck-ai's caches:
 
-1. The pyck-ai key pair must not be readable by customer jobs. Today pyck hard-codes it in `.github/actions/go-cache/action.yml` and in a prune script. Both sit in a private repository, but any job that can read that repository reads the pair. The pool's variables replace the copies; rotate the key when it was ever visible to a customer-facing job. A job on a pyck pool can read the pool's key from its environment, so the pools must not be shared with customer jobs.
-2. The cache server needs a second bucket and a second key whose policy is limited to it. That is deployment work (`infrastructure/gha-cache` in pyck-ai/deployment), not part of this repository. Until it exists, a pyck-projects repository cannot use this action without sharing pyck-ai's bucket.
+1. The pyck-ai key pair must not be readable by customer jobs. Until the pool variables replace the hard-coded copies, isolation is incomplete. Rotate the key when it was ever visible to a customer-facing job. A job on a pyck pool can read the pool's key from its environment, so the pools must not be shared with customer jobs.
+2. The cache server needs a second bucket and a second key whose policy is limited to it. That is deployment work (in the deployment repository), not part of this repository. Until it exists, a customer repository cannot use this action without sharing pyck-ai's bucket.
 
 ## Behaviour
 
@@ -139,8 +139,8 @@ A cache server problem does not fail the job. These are the lines of runs-on/cac
 
 Not covered by those lines: an endpoint that does not answer at all. The AWS SDK's own retries and timeouts apply, and the step can take long before it gives up. Set `timeout-minutes` on the step in a repository that may run outside the cluster.
 
-Nothing here expires an entry. The server needs a lifecycle rule or a prune job, as pyck's `scripts/go-cache-prune.sh` does for the Go cache.
+Nothing here expires an entry. The server needs a lifecycle rule or a prune job, as the org's prune script for the Go cache does.
 
 ## Why runs-on/cache
 
-The bucket variables and the empty `RUNS_ON_RUNNER_NAME` are what pyck's go-cache action already runs with; the reasoning is in the comments of its cache step: [`.github/actions/go-cache/action.yml`](https://github.com/pyck-ai/pyck/blob/main/.github/actions/go-cache/action.yml). In short, `RUNS_ON_RUNNER_NAME` is set to the empty string because runs-on/cache otherwise deletes the `AWS_*` variables, taking them for stale credentials of the RunsOn platform (`src/custom/backend.ts:30-35`). `RUNS_ON_S3_FORCE_PATH_STYLE` is `true` because RustFS is addressed by path, and the region is a placeholder the SDK requires (`src/custom/backend.ts:40-44`).
+The bucket variables and the empty `RUNS_ON_RUNNER_NAME` are what pyck's go-cache action already runs with; the reasoning is in the comments of its cache step (`.github/actions/go-cache/action.yml` in the platform repository). In short, `RUNS_ON_RUNNER_NAME` is set to the empty string because runs-on/cache otherwise deletes the `AWS_*` variables, taking them for stale credentials of the RunsOn platform (`src/custom/backend.ts:30-35`). `RUNS_ON_S3_FORCE_PATH_STYLE` is `true` because RustFS is addressed by path, and the region is a placeholder the SDK requires (`src/custom/backend.ts:40-44`).

@@ -17,7 +17,7 @@ A plain-bash composite action with no inputs. It runs the CLI and not `gitleaks-
 ```yaml
 jobs:
   gitleaks:
-    runs-on: [pyck-ai, firecracker, light]
+    runs-on: [<pool labels>, <size class>]
     permissions:
       contents: read
     steps:

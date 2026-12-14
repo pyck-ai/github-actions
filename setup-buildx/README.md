@@ -53,11 +53,11 @@ From the three lines that set up the rootless BuildKit by hand:
 
 ```yaml
 - run: runner-init --wait buildkit 180
-- run: docker buildx create --name kata --driver remote --use "$BUILDKIT_HOST"
+- run: docker buildx create --name remote --driver remote --use "$BUILDKIT_HOST"
 - run: docker buildx inspect --bootstrap
 ```
 
-use the one step above. The builder is no longer created by the job, so a job that named it `kata` reads the name from `steps.<id>.outputs.name` instead.
+use the one step above. The builder is no longer created by the job, so a job that named it `remote` reads the name from `steps.<id>.outputs.name` instead.
 
 From `docker/setup-buildx-action`: replace its `uses:` line. The action takes none of its inputs, so a workflow that sets `driver-opts`, `buildkitd-flags`, `platforms` or `name` keeps `docker/setup-buildx-action` for the runners where it needs them, or drops the input. On the pyck runners those settings belong to the image's builder: `network=host` and insecure entitlements are the runner's daemon's, not a job's.
 
@@ -67,7 +67,7 @@ From `docker/setup-buildx-action`: replace its `uses:` line. The action takes no
 - The action does not wait for BuildKit and does not call `runner-init`: the runner image's job-started hook already waits for it before the first step.
 - The runner's builder is not removed at the end of the job: it belongs to the pod and goes with it. The action saves no state on that path, so the post step does nothing. The fallback builder is removed by the post step, as upstream does; a failed removal is a warning.
 - A builder that cannot be created or booted fails the step with buildx's own error message.
-- This has not run on a real runner yet; the first workflow that uses the action confirms it. It depends on the runner image setting `BUILDX_BUILDER`, which is written in pyck-ai/github-runner.
+- This has not run on a real runner yet; the first workflow that uses the action confirms it. It depends on the runner image setting `BUILDX_BUILDER`, which the runner image repository writes.
 
 ## Development
 

@@ -35,7 +35,7 @@ pyck's own pattern, one job that fills the module cache and many jobs that only 
 
 ```yaml
 go-modcache:
-  runs-on: [pyck-ai, firecracker, light]
+  runs-on: [<pool labels>, <size class>]
   steps:
     - uses: actions/checkout@<sha>
     - uses: pyck-ai/github-actions/setup-go@<sha>
@@ -88,16 +88,16 @@ lint:
 
 ## How it decides
 
-1. **Runner.** `PYCK_RUNNER=firecracker` marks a pyck runner. Without it, see [Off the pyck runners](#off-the-pyck-runners).
+1. **Runner.** `PYCK_RUNNER=<pool marker>` marks a pyck runner. Without it, see [Off the pyck runners](#off-the-pyck-runners).
 2. **Go version.** [`go-version.sh`](./go-version.sh) reads `go-version-file` (`go.mod` by default, or `go.work`), takes its `toolchain` line, or its `go` line without one, and compares it with the runner's Go. When the runner's is as new, it is used as it is. Otherwise `actions/setup-go` installs the version, with `cache: false` because `s3-cache` caches instead. A pre-release on either side (`1.28rc1`) counts as not satisfied, so `actions/setup-go` decides.
-3. **Directories.** `go env GOCACHE` and `go env GOMODCACHE`, run in the runner's temp directory with `GOTOOLCHAIN=local`. Inside a module whose `go.mod` asks for a newer Go than the image has, `go env` would first download that toolchain into GOMODCACHE as read-only files; the module cache restore then fails on every one of them ("Cannot open: File exists", tar exit 2), the entry counts as a miss, and each job downloads and uploads 1 to 2 GB for nothing. pyck measured this on all 7 jobs it sampled from runs on 2026-11-24 to 27 ([`.github/actions/go-cache/action.yml`](https://github.com/pyck-ai/pyck/blob/main/.github/actions/go-cache/action.yml)).
+3. **Directories.** `go env GOCACHE` and `go env GOMODCACHE`, run in the runner's temp directory with `GOTOOLCHAIN=local`. Inside a module whose `go.mod` asks for a newer Go than the image has, `go env` would first download that toolchain into GOMODCACHE as read-only files; the module cache restore then fails on every one of them ("Cannot open: File exists", tar exit 2), the entry counts as a miss, and each job downloads and uploads 1 to 2 GB for nothing. pyck measured this on all 7 jobs it sampled from runs on 2026-11-24 to 27 in the org's own platform repository.
 4. **Caches.** Two `s3-cache` calls, below.
 
 The action does not touch `GOPROXY` or `GOPRIVATE`. On a pyck runner the pool sets them on the pod, and a workflow's own `env` still wins over the pool. A module that matches `GOPRIVATE` skips the proxy and the checksum database by default (`go help private`), and fetching it needs git credentials the workflow provides.
 
 ## Cache keys
 
-Both shapes are the ones [`scripts/go-cache-prune.sh`](https://github.com/pyck-ai/pyck/blob/main/scripts/go-cache-prune.sh) parses: the module ends at the first `@`, the ref ends at the last `:` (git forbids `:` in a ref name).
+Both shapes are the ones the platform repository's prune script (`scripts/go-cache-prune.sh`) parses: the module ends at the first `@`, the ref ends at the last `:` (git forbids `:` in a ref name).
 
 | Entry      | Key                                                         | Restore keys, in order                                                       |
 | ---------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -109,7 +109,7 @@ Both shapes are the ones [`scripts/go-cache-prune.sh`](https://github.com/pyck-a
 - The commit sha makes every push a new GOCACHE key. The cache saves only when the exact key is missing, so without it a branch would save once per go.sum and every later push would restore that old entry.
 - Entries are per repository: the bucket path is `cache/<repository>/<version hash>/<key>`. Any ref reads any other ref's entries of the same repository, as [s3-cache](../s3-cache/README.md#isolation) says.
 
-Nothing expires entries. pyck's prune script keeps the newest entry per module, variant and ref, ages branch entries out and deletes a branch's entries when its pull request closes. It lists one repository's prefix (`GITHUB_REPOSITORY`, default `pyck-ai/pyck`), the bucket connection and the `go-` key shape are in the script, and its workflow lives in pyck. For another repository to use `setup-go` with eviction, the script needs a home that is not pyck: this repository, as a reusable workflow that takes the repository as input and lists every repository prefix of the bucket. Until then, an entry of another repository is never evicted.
+Nothing expires entries. pyck's prune script keeps the newest entry per module, variant and ref, ages branch entries out and deletes a branch's entries when its pull request closes. It lists one repository's prefix (`GITHUB_REPOSITORY`, default the platform repository), the bucket connection and the `go-` key shape are in the script, and its workflow lives in the platform repository. For another repository to use `setup-go` with eviction, the script needs a home that is not the platform repository: this repository, as a reusable workflow that takes the repository as input and lists every repository prefix of the bucket. Until then, an entry of another repository is never evicted.
 
 ## A repository with many modules
 
@@ -117,7 +117,7 @@ Nothing expires entries. pyck's prune script keeps the newest entry per module, 
 
 ## Off the pyck runners
 
-Without `PYCK_RUNNER=firecracker` (`ubuntu-latest`, a fork's runner) the action runs `actions/setup-go` with its own cache (`cache: true`). It sets no `GOPROXY` and no `GOPRIVATE`, so Go uses its default proxy. It uses no S3 and ignores `modcache`, `variant` and the key inputs. `go-version` and `cache-hit` come from `actions/setup-go`; `modcache-hit` is empty.
+Without `PYCK_RUNNER=<pool marker>` (`ubuntu-latest`, a fork's runner) the action runs `actions/setup-go` with its own cache (`cache: true`). It sets no `GOPROXY` and no `GOPRIVATE`, so Go uses its default proxy. It uses no S3 and ignores `modcache`, `variant` and the key inputs. `go-version` and `cache-hit` come from `actions/setup-go`; `modcache-hit` is empty.
 
 ## Behaviour
 
