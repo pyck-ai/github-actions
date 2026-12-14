@@ -59,6 +59,39 @@ test("a glob that starts with a wildcard is not a hit, a partial glob is", () =>
   ]);
 });
 
+test("a glob in a string does not open a block comment", () => {
+  const text = 'x := "**/*.md" // see docs/a.md\ny := 1 // see docs/b.md\n';
+  expect(matches(text, "a.go")).toEqual([
+    [1, "docs/a.md"],
+    [2, "docs/b.md"],
+  ]);
+});
+
+test('a string with an escape and a docs path is not a hit (".tocignore": "docs/\\n")', () => {
+  expect(matches('{ ".tocignore": "docs/\\n", "a": "docs/a.md\\"" }\n', "a.ts")).toEqual([]);
+});
+
+test("an escaped quote does not end the string, a lone apostrophe is no string", () => {
+  expect(matches('x := "a\\" // docs/a.md" // docs/b.md\n', "a.go")).toEqual([[1, "docs/b.md"]]);
+  expect(matches("// don't read docs/a.md\n", "a.go")).toEqual([[1, "docs/a.md"]]);
+});
+
+test("a # inside a quoted yaml or sh string is not a comment start", () => {
+  expect(matches('a: "x # docs/a.md" # docs/b.md\n', "c.yaml")).toEqual([[1, "docs/b.md"]]);
+  expect(matches("echo 'a # docs/a.md' # docs/b.md\n", "c.sh")).toEqual([[1, "docs/b.md"]]);
+});
+
+test("a Go raw string and a JS template literal span lines", () => {
+  const go = "s := `\n// docs/a.md\n/*\n` // docs/b.md\n";
+  expect(matches(go, "a.go")).toEqual([[4, "docs/b.md"]]);
+  const js = "const s = `a\\`b\n// docs/a.md\n`; // docs/b.md\n";
+  expect(matches(js, "a.js")).toEqual([[3, "docs/b.md"]]);
+});
+
+test("a backtick is no string in a language without backtick strings", () => {
+  expect(matches("a: `x # docs/a.md\n", "c.yaml")).toEqual([[1, "docs/a.md"]]);
+});
+
 test("a custom docs root is used", () => {
   const text = "// docs/a.md and documentation/b.md\n";
   expect(matches(text, "a.go", "documentation")).toEqual([[1, "documentation/b.md"]]);

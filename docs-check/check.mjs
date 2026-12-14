@@ -559,29 +559,16 @@ function checkPrivacy({ docsRoot, allow, deny }) {
 
 // --------------------------------------------------------------- source-refs
 
-const C_COMMENTS = { line: "//", block: ["/*", "*/"] };
-const HASH_COMMENTS = { line: "#", block: null };
-const SQL_COMMENTS = { line: "--", block: ["/*", "*/"] };
+// `backtick`: a backtick string that may span lines; "raw" has no escapes (Go), "escaped" has backslash escapes (JS).
+const C_COMMENTS = { line: "//", block: ["/*", "*/"], backtick: null };
+const GO_COMMENTS = { ...C_COMMENTS, backtick: "raw" };
+const JS_COMMENTS = { ...C_COMMENTS, backtick: "escaped" };
+const HASH_COMMENTS = { line: "#", block: null, backtick: null };
+const SQL_COMMENTS = { line: "--", block: ["/*", "*/"], backtick: null };
 const COMMENTS_BY_EXTENSION = new Map([
-  ...[
-    "go",
-    "gobra",
-    "js",
-    "mjs",
-    "cjs",
-    "ts",
-    "tsx",
-    "jsx",
-    "java",
-    "kt",
-    "swift",
-    "rs",
-    "c",
-    "h",
-    "cc",
-    "cpp",
-    "proto",
-  ].map((e) => [e, C_COMMENTS]),
+  ...["go", "gobra"].map((e) => [e, GO_COMMENTS]),
+  ...["js", "mjs", "cjs", "ts", "tsx", "jsx"].map((e) => [e, JS_COMMENTS]),
+  ...["java", "kt", "swift", "rs", "c", "h", "cc", "cpp", "proto"].map((e) => [e, C_COMMENTS]),
   ...[
     "graphql",
     "gql",
@@ -613,30 +600,52 @@ export function commentSyntax(file) {
   return dot > 0 ? (COMMENTS_BY_EXTENSION.get(base.slice(dot + 1).toLowerCase()) ?? null) : null;
 }
 
-/** The comment text of `text` by line: [{ line, text }]; a block comment gives one entry per line it covers. */
+/** The index of the first `quote` in `s` from `from` that no backslash escapes, or -1. */
+function closingQuote(s, quote, from, escapes = true) {
+  for (let i = from; i < s.length; i++) {
+    if (escapes && s[i] === "\\") i++;
+    else if (s[i] === quote) return i;
+  }
+  return -1;
+}
+
+/**
+ * The comment text of `text` by line: [{ line, text }]; a block comment gives one entry per line it covers.
+ * Text inside a string literal is skipped before a comment marker is looked for: "..." and '...' with backslash
+ * escapes on one line (a quote with no closing quote on its line is an ordinary character, as in `don't` or a Rust
+ * lifetime), and where `syntax.backtick` is set a `...` string that may span lines.
+ */
 function commentTexts(text, syntax) {
   const out = [];
   let inBlock = false;
+  let inBacktick = false;
   text.split(/\r?\n/).forEach((raw, n) => {
-    let rest = raw;
-    for (;;) {
+    let i = 0;
+    while (i < raw.length) {
       if (inBlock) {
-        const end = rest.indexOf(syntax.block[1]);
-        out.push({ line: n + 1, text: end < 0 ? rest : rest.slice(0, end) });
+        const end = raw.indexOf(syntax.block[1], i);
+        out.push({ line: n + 1, text: end < 0 ? raw.slice(i) : raw.slice(i, end) });
         if (end < 0) return;
-        rest = rest.slice(end + syntax.block[1].length);
+        i = end + syntax.block[1].length;
         inBlock = false;
-        continue;
-      }
-      const line = rest.indexOf(syntax.line);
-      const block = syntax.block ? rest.indexOf(syntax.block[0]) : -1;
-      if (block >= 0 && (line < 0 || block < line)) {
-        rest = rest.slice(block + syntax.block[0].length);
-        inBlock = true;
-      } else {
-        if (line >= 0) out.push({ line: n + 1, text: rest.slice(line + syntax.line.length) });
+      } else if (inBacktick) {
+        const end = closingQuote(raw, "`", i, syntax.backtick === "escaped");
+        if (end < 0) return;
+        i = end + 1;
+        inBacktick = false;
+      } else if (raw.startsWith(syntax.line, i)) {
+        out.push({ line: n + 1, text: raw.slice(i + syntax.line.length) });
         return;
-      }
+      } else if (syntax.block && raw.startsWith(syntax.block[0], i)) {
+        i += syntax.block[0].length;
+        inBlock = true;
+      } else if (raw[i] === '"' || raw[i] === "'") {
+        const end = closingQuote(raw, raw[i], i + 1);
+        i = end < 0 ? i + 1 : end + 1;
+      } else if (raw[i] === "`" && syntax.backtick) {
+        i++;
+        inBacktick = true;
+      } else i++;
     }
   });
   return out;
