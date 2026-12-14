@@ -254,7 +254,7 @@ describe("docs-check", () => {
 
     it("reads folders named internal, nested ones too", async () => {
       const res = await access("access-pass");
-      // docs/internal/README.md, docs/internal/adr/x.md and docs/x/internal/y.md are the 3 internal pages.
+      // The internal README, the internal ADR and the page in a nested internal folder are the 3 internal pages.
       expect(res.stdout).toContain("3 internal");
     });
 

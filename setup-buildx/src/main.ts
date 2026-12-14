@@ -1,7 +1,7 @@
 // The setup path is adapted from docker/setup-buildx-action src/main.ts and
 // src/context.ts at f87e5991a6d7451dcb8d9637bfbc97413f497069 (Apache-2.0),
 // with every input at its default. The detection of a builder that already
-// exists is new. See docs/sources.md.
+// exists is new.
 import * as crypto from "node:crypto";
 import * as core from "@actions/core";
 import { Buildx } from "@docker/actions-toolkit/lib/buildx/buildx.js";

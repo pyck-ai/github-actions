@@ -264,7 +264,7 @@ describe("agent-docs-check", () => {
       for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
     });
 
-    /** Temp tree (no git) with AGENTS.md, a docs/std.md and the given symlinks (path -> target). */
+    /** Temp tree (no git) with AGENTS.md, a standard page below the docs folder and the given symlinks (path -> target). */
     async function linkRun(
       links: Record<string, string>,
     ): Promise<{ code: number | null; out: string }> {
@@ -431,7 +431,7 @@ describe("agent-docs-check", () => {
           "src/",
           "!src/notes.md", // cannot re-include below an excluded directory
           "vendor/**/b.md",
-          "/top.md", // anchored: not docs/top.md or pkg/top.md
+          "/top.md", // anchored: only the top.md at the root, not one in a folder
           "docs/skip-*.md",
           "dir",
           "\\#hash.md", // escaped leading #
