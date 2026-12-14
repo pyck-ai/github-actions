@@ -680,6 +680,8 @@ export function sourceRefHits(text, file, docsRoot = "docs") {
 /** The source-refs check: every tracked file of the repository at `cwd` outside `docsRoot` with a known comment syntax. */
 function checkSourceRefs({ cwd, docsRoot }) {
   const ls = spawnSync("git", ["ls-files", "-z"], { cwd, maxBuffer: 256 * 1024 * 1024 });
+  // Exit code 128 is "not a git work tree": there are no tracked files to read, so the check has nothing to do.
+  if (ls.status === 128) return { found: [], read: 0, noRepo: true };
   if (ls.error || ls.status !== 0) {
     throw new UsageError(
       `git ls-files failed in ${cwd}: ${ls.error?.message ?? ls.stderr.toString().trim()}`,
@@ -957,7 +959,9 @@ function run(argv, env, cwd, log, error, lint) {
     checks.push({
       name: "source-refs",
       found: refs.found,
-      ok: `${refs.read} files read, no comment points into ${docsName}/`,
+      ok: refs.noRepo
+        ? "not a git work tree, nothing checked"
+        : `${refs.read} files read, no comment points into ${docsName}/`,
       bad: (n) =>
         `${n} comment(s) point into ${docsName}/. Source comments do not point into the docs folder: pages move and the pointer goes stale. Say it in the comment itself, or let the page name the source file as a code-font path from the repository root.`,
     });

@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { sourceRefHits } from "./check.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { main, sourceRefHits } from "./check.mjs";
 
 const matches = (text, file, root) => sourceRefHits(text, file, root).map((h) => [h.line, h.match]);
 
@@ -90,6 +93,28 @@ test("a Go raw string and a JS template literal span lines", () => {
 
 test("a backtick is no string in a language without backtick strings", () => {
   expect(matches("a: `x # docs/a.md\n", "c.yaml")).toEqual([[1, "docs/a.md"]]);
+});
+
+test("source-refs passes with a note in a folder that is no git work tree", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "source-refs-"));
+  try {
+    mkdirSync(join(ws, "docs"));
+    writeFileSync(join(ws, "docs", "a.md"), "---\naccess: public\n---\n# Title\n");
+    writeFileSync(join(ws, "a.go"), "// see docs/a.md\n");
+    const out = [];
+    const status = await main({
+      argv: ["docs"],
+      env: { GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "pyck-ai/example" },
+      cwd: ws,
+      lint: () => [],
+      log: (l) => out.push(l),
+      error: (l) => out.push(l),
+    });
+    expect(out).toContain("docs-check source-refs: not a git work tree, nothing checked");
+    expect(status).toBe(0);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
 });
 
 test("a custom docs root is used", () => {
