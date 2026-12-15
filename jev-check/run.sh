@@ -37,7 +37,8 @@
 #                         http://127.0.0.1:53986. Inside the container
 #                         127.0.0.1 is the container itself, so a local
 #                         proxy URL only works with host networking; in CI
-#                         use https://llm.pyck.dev.
+#                         pass the proxy's address from a repository
+#                         variable.
 #   JEV_CLI_ROUTE         `auto` (default), `proxy` (no fallback) or
 #                         `direct`. Anything else exits 2 before the image
 #                         is pulled or any output written; `proxy` without

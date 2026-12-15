@@ -51,8 +51,8 @@ inputs:
     required: true
   pyckllm-api-key:
     description: >-
-      LiteLLM virtual key for the org's LiteLLM proxy (pyck-ai LiteLLM,
-      `https://llm.pyck.dev`). Optional; when empty, jev talks to OpenRouter
+      LiteLLM virtual key for a LiteLLM proxy (its address goes in
+      `pyckllm-base-url`). Optional; when empty, jev talks to OpenRouter
       directly with `openrouter-api-key`, exactly as before. When set, jev
       goes through the proxy first and, with `route: auto`, falls back to
       OpenRouter if the proxy is unusable. Passed into the container by name
@@ -64,7 +64,7 @@ inputs:
       Base root of the LiteLLM proxy. Optional; when empty, jev uses its own
       default (`http://127.0.0.1:53986`). Inside the container `127.0.0.1` is
       the container itself, so a local proxy URL only works with host
-      networking; in CI use `https://llm.pyck.dev`.
+      networking; in CI pass the proxy's address from a repository variable.
     required: false
     default: ""
   route:

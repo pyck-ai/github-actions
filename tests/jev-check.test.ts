@@ -63,7 +63,7 @@ function runJevCheck(extraEnv: Record<string, string>, args: string[] = ["check"
 
 describe("jev-check run.sh", () => {
   it("without a proxy key passes only the OpenRouter key", () => {
-    const r = runJevCheck({ JEV_CLI_ROUTE: "auto", PYCKLLM_BASE_URL: "https://llm.pyck.dev" });
+    const r = runJevCheck({ JEV_CLI_ROUTE: "auto", PYCKLLM_BASE_URL: "https://llm.example.com" });
     expect(r.status).toBe(0);
     expect(r.docker).toContain("-e OPENROUTER_API_KEY img:test check -j - -o json");
     expect(r.docker).not.toContain("PYCKLLM");
@@ -73,7 +73,7 @@ describe("jev-check run.sh", () => {
   it("with a proxy key passes the proxy variables by name only", () => {
     const r = runJevCheck({
       PYCKLLM_API_KEY: "sk-proxy-secret",
-      PYCKLLM_BASE_URL: "https://llm.pyck.dev",
+      PYCKLLM_BASE_URL: "https://llm.example.com",
       JEV_CLI_ROUTE: "proxy",
     });
     expect(r.status).toBe(0);
@@ -82,7 +82,7 @@ describe("jev-check run.sh", () => {
     );
     expect(r.docker).not.toContain("sk-proxy-secret");
     expect(r.docker).not.toContain("or-secret");
-    expect(r.docker).not.toContain("llm.pyck.dev");
+    expect(r.docker).not.toContain("llm.example.com");
   });
 
   it("defaults the route to auto and omits an empty base URL", () => {
