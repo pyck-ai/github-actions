@@ -3,7 +3,8 @@ description: >-
   Makes the public copy of a docs tree, in place. Below `docs-root` it deletes
   every Markdown file that has no `public: true` front matter line or has
   `draft: true`, removes the `<!-- internal -->` blocks from the pages that
-  stay and deletes the folders left empty. A malformed flag, the retired
+  stay, deletes every other file that no remaining page links to and deletes
+  the folders left empty. A malformed flag, the retired
   `access:` key or an unbalanced marker fails the run before anything is
   changed. With `check-public-repo` it then runs docs-check's `public-repo`
   check on the result. Plain Node, no dependencies. Runs locally as
@@ -17,8 +18,8 @@ inputs:
     default: .
   docs-root:
     description: >-
-      Docs folder below `path` whose Markdown files are stripped. Files outside
-      it are not touched.
+      Docs folder below `path` that is stripped. Files outside it are not
+      touched.
     required: false
     default: docs
   check-public-repo:

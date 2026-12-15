@@ -37,7 +37,7 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { internalBlocks, pageFlags } from "../docs-strip/strip.mjs";
+import { internalBlocks, pageFlags, relativeLinks } from "../docs-strip/strip.mjs";
 import { checkPublicRepo } from "./public-repo.mjs";
 
 const MARKDOWNLINT_VERSION = "0.23.1";
@@ -278,36 +278,7 @@ function checkSelfLinks(dir, files, repo, root) {
 // ---------------------------------------------------------------- visibility
 
 // The page flags (`public`, `draft`) and the internal blocks are read by ../docs-strip/strip.mjs, the code that makes
-// the public copy, so this check and the copy cannot disagree.
-
-/**
- * The relative links of one Markdown file: [{ line, target }], `target` as written without `#anchor` and `?query`.
- * Inline links, images and reference definitions; fenced and inline code are skipped. Absolute URLs (anything with
- * a scheme, or starting with `//` or `/`) and anchor-only links are left out.
- */
-export function relativeLinks(md) {
-  const out = [];
-  let fence = null;
-  md.split(/\r?\n/).forEach((text, n) => {
-    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      return;
-    }
-    if (fence) return;
-    const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
-    const raw = [...plain.matchAll(/\]\(\s*(<[^>]*>|[^\s)]*)/g)].map((m) => m[1]);
-    const def = plain.match(/^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/);
-    if (def) raw.push(def[1]);
-    for (const r of raw) {
-      const target = r.replace(/^<|>$/g, "").replace(/[#?].*$/, "");
-      if (!target || /^([a-z][a-z0-9+.-]*:|\/)/i.test(target)) continue;
-      out.push({ line: n + 1, target });
-    }
-  });
-  return out;
-}
+// the public copy, so this check and the copy cannot disagree. So is the link reader `relativeLinks`.
 
 /** True when `file` is `dir` or below it (both absolute). */
 function isBelow(dir, file) {

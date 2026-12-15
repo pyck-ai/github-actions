@@ -8,7 +8,9 @@
 //   1. deletes every *.md that has no `public: true` front matter line, or has `draft: true`,
 //   2. removes the internal blocks (`<!-- internal -->` ... `<!-- /internal -->`, marker lines included) from the
 //      pages that stay,
-//   3. deletes the folders left empty.
+//   3. deletes every file that is not Markdown (a Taskfile, a picture, a symlink) unless a page that stays links to it
+//      (a relative link or image, read after step 2: a link inside an internal block does not count),
+//   4. deletes the folders left empty.
 // Nothing is changed before every page has been read: a malformed flag or marker fails the run with `file:line:`
 // messages (file relative to <dir>) and exit code 1. Exit 0 on success, 2 for a bad path or option.
 //
@@ -29,7 +31,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** A bad path or option: the run ends with exit code 2. */
@@ -181,6 +183,66 @@ export function pageFiles(dir, rel = "") {
   return out.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 }
 
+/**
+ * The relative links of one Markdown file: [{ line, target }], `target` as written without `#anchor` and `?query`.
+ * Inline links, images and reference definitions; fenced and inline code are skipped. Absolute URLs (anything with
+ * a scheme, or starting with `//` or `/`) and anchor-only links are left out.
+ */
+export function relativeLinks(md) {
+  const out = [];
+  let fence = null;
+  md.split(/\r?\n/).forEach((text, n) => {
+    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      return;
+    }
+    if (fence) return;
+    const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
+    const raw = [...plain.matchAll(/\]\(\s*(<[^>]*>|[^\s)]*)/g)].map((m) => m[1]);
+    const def = plain.match(/^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/);
+    if (def) raw.push(def[1]);
+    for (const r of raw) {
+      const target = r.replace(/^<|>$/g, "").replace(/[#?].*$/, "");
+      if (!target || /^([a-z][a-z0-9+.-]*:|\/)/i.test(target)) continue;
+      out.push({ line: n + 1, target });
+    }
+  });
+  return out;
+}
+
+/**
+ * Every entry below `dir` that is not a Markdown file and not a folder: [{ rel, link }], `rel` relative to `dir`,
+ * "/" separated. A symlink (to a file or a folder) is listed with `link: true` and never followed.
+ */
+function otherFiles(dir, rel = "") {
+  const out = [];
+  for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isSymbolicLink()) {
+      if (!e.name.endsWith(".md")) out.push({ rel: r, link: true });
+    } else if (e.isDirectory()) out.push(...otherFiles(dir, r));
+    else if (!e.name.endsWith(".md")) out.push({ rel: r, link: false });
+  }
+  return out;
+}
+
+/** The files that the page `md` (at the absolute path `abs`, internal blocks already removed) links to, absolute. */
+function referencedFiles(abs, md) {
+  const out = new Set();
+  for (const { target } of relativeLinks(md)) {
+    let path = target;
+    try {
+      path = decodeURIComponent(target);
+    } catch {
+      // not valid percent-encoding: the target is read as written
+    }
+    out.add(resolve(dirname(abs), path));
+  }
+  return out;
+}
+
 /** Removes the folders below `dir` that hold nothing, bottom-up (a folder that held only empty folders goes too). */
 function removeEmptyFolders(dir) {
   let removed = 0;
@@ -205,6 +267,7 @@ function removeEmptyFolders(dir) {
 export function strip({ base, docsRoot }) {
   const errors = [];
   const plan = [];
+  const referenced = new Set();
   for (const { rel, link } of pageFiles(docsRoot)) {
     const abs = join(docsRoot, rel);
     const name = relative(base, abs).split(sep).join("/");
@@ -217,8 +280,17 @@ export function strip({ base, docsRoot }) {
     const found = internalBlocks(md);
     for (const e of [...flags.errors, ...found.errors]) errors.push({ name, ...e });
     if (!isPublished(flags)) plan.push({ abs, action: "delete" });
-    else if (found.blocks.length) plan.push({ abs, action: "strip", md });
-    else plan.push({ abs, action: "keep" });
+    else {
+      // What a kept page links to, seen as the public copy shows it: a link inside an internal block does not count.
+      const shown = found.blocks.length ? removeInternalBlocks(md) : md;
+      for (const f of referencedFiles(abs, shown)) referenced.add(f);
+      plan.push({ abs, action: found.blocks.length ? "strip" : "keep", md });
+    }
+  }
+  // A file that is not Markdown stays only when a kept page links to it; a symlink never stays.
+  for (const { rel, link } of otherFiles(docsRoot)) {
+    const abs = join(docsRoot, rel);
+    if (link || !referenced.has(abs)) plan.push({ abs, action: "delete" });
   }
   if (errors.length) {
     errors.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.line - b.line));

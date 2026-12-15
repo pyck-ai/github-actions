@@ -36,7 +36,7 @@ node docs-strip/strip.mjs <dir> [--docs-root docs] [--check-public-repo [--publi
 | Input               | CLI                   | Default | Meaning                                                                                                                                                                                    |
 | ------------------- | --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `path`              | first argument        | `.`     | Folder to strip, relative to the workspace: the root of the checkout.                                                                                                                      |
-| `docs-root`         | `--docs-root`         | `docs`  | Docs folder below `path` whose Markdown files are stripped; files outside it are not touched. It must be a folder below `path`, not `path` itself.                                         |
+| `docs-root`         | `--docs-root`         | `docs`  | Docs folder below `path` that is stripped; files outside it are not touched. It must be a folder below `path`, not `path` itself.                                                          |
 | `check-public-repo` | `--check-public-repo` | `false` | After the strip, run [docs-check's public-repo check](../docs-check/README.md#the-public-repo-check) on the result and fail the step when it finds something. See the next section.        |
 | `public-repos`      | `--public-repos`      | empty   | Comma separated pyck-ai repositories known to be public, for `check-public-repo` when the GitHub API is not reachable. The API call uses `GITHUB_TOKEN` of the environment when it is set. |
 
@@ -65,7 +65,8 @@ Below `docs-root` (dot folders and symlinks included, so nothing stays hidden):
 
 1. Deletes every `*.md` that has no `public: true` front matter line, or has `draft: true`. A symlink named `*.md` is deleted, never followed.
 2. Removes the internal blocks, marker lines included, from the pages that stay.
-3. Deletes the folders left empty, bottom-up. `docs-root` itself stays. Files that are not Markdown (images) are not touched, so a folder that still holds one stays.
+3. Deletes every file that is not Markdown (a picture, a `Taskfile.yaml`, any other file) unless a page that stays links to it with a relative link or image. The links are read from the page after step 2, so a picture that only an internal block shows is deleted, and so is one that only a removed page, a code fence or inline code mentions. A symlink is deleted, never followed. A link that leaves `docs-root` keeps nothing: files outside it are not touched.
+4. Deletes the folders left empty, bottom-up. `docs-root` itself stays. A folder that still holds a linked file stays.
 
 It reads every page first and changes nothing when it finds an error. Every error is one line `file:line: message`, with `file` relative to `path`, followed by a summary line. On success it prints `docs-strip: <kept> pages kept (<n> with internal blocks removed), <deleted> deleted, <n> empty folders removed in <docs-root>`.
 

@@ -131,7 +131,7 @@ const PUBLIC = "---\npublic: true\n---\n# Public\n";
 
 test("deletes internal and draft pages, strips blocks, removes empty folders, keeps other files", async () => {
   const ws = workspace({
-    "docs/a.md": PUBLIC,
+    "docs/a.md": `${PUBLIC}\n![pic](img/pic.png)\n`,
     "docs/b.md": "---\ntitle: internal\n---\n# B\n",
     "docs/c.md": "---\npublic: true\ndraft: true\n---\n# C\n",
     "docs/d.md":
@@ -160,6 +160,43 @@ test("deletes internal and draft pages, strips blocks, removes empty folders, ke
     // Dot entries are read too: nothing stays hidden.
     expect(existsSync(join(ws, "docs/.hidden"))).toBe(false);
     expect(existsSync(join(ws, "other/h.md"))).toBe(true);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("a file that is not Markdown stays only when a public page links to it", async () => {
+  const ws = workspace({
+    "docs/a.md": `${PUBLIC}\n![kept](img/kept.png)\n[sheet](files/My%20Sheet.pdf)\n[up](../outside.txt)\n\`\`\`\n![fenced](img/fenced.png)\n\`\`\`\n<!-- internal -->\n![secret](img/secret.png)\n<!-- /internal -->\n`,
+    "docs/b.md": "# internal\n\n![from an internal page](img/internal-page.png)\n",
+    "docs/internal/adr/Taskfile.yaml": "tasks: {}\n",
+    "docs/img/kept.png": "png",
+    "docs/img/secret.png": "png",
+    "docs/img/internal-page.png": "png",
+    "docs/img/fenced.png": "png",
+    "docs/files/My Sheet.pdf": "pdf",
+    "docs/.hidden/dot.png": "png",
+    "outside.txt": "outside the docs root",
+  });
+  try {
+    symlinkSync(join(ws, "outside.txt"), join(ws, "docs/img/link.png"));
+    const { status, err } = await run(ws);
+    expect(err).toEqual([]);
+    expect(status).toBe(0);
+    expect(existsSync(join(ws, "docs/img/kept.png"))).toBe(true);
+    expect(existsSync(join(ws, "docs/files/My Sheet.pdf"))).toBe(true);
+    for (const gone of [
+      "docs/internal",
+      "docs/img/secret.png",
+      "docs/img/internal-page.png",
+      "docs/img/fenced.png",
+      "docs/img/link.png",
+      "docs/.hidden",
+    ]) {
+      expect(existsSync(join(ws, gone))).toBe(false);
+    }
+    // Outside the docs root nothing is touched, linked or not.
+    expect(existsSync(join(ws, "outside.txt"))).toBe(true);
   } finally {
     rmSync(ws, { recursive: true, force: true });
   }
