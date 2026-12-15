@@ -2,7 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { main, sourceRefHits } from "./check.mjs";
+import { main, privacyHits, sourceRefHits } from "./check.mjs";
+
+test("docs.pyck.cloud is a public host, also inside a percent-escaped URL", () => {
+  const md =
+    "[Docs](https://img.shields.io/website?url=https%3A%2F%2Fdocs.pyck.cloud&label=docs)\n[site](https://docs.pyck.cloud)\n";
+  expect(privacyHits(md)).toEqual([]);
+  expect(privacyHits("see https%3A%2F%2Fdev.pyck.cloud\n").map((h) => h.match)).toEqual([
+    "dev.pyck.cloud",
+  ]);
+});
 
 const matches = (text, file, root) => sourceRefHits(text, file, root).map((h) => [h.line, h.match]);
 

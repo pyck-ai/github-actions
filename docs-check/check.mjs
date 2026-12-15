@@ -451,6 +451,8 @@ export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
         `email address at ${domain.toLowerCase()} is not on the allow list. ${PLACEHOLDER_FIX} (an address such as user@example.com), or add a public address to privacy-allow`,
       );
     }
+    // A percent-escape is no part of a name: in `https%3A%2F%2Fdocs.pyck.cloud` the host is docs.pyck.cloud.
+    text = text.replace(/%[0-9a-f]{2}/gi, "   ");
     for (const m of text.matchAll(HOST_NAME)) {
       const name = m[0].toLowerCase();
       // A name ending in .localhost is no host of ours, so it never matches OWN_DOMAIN.
