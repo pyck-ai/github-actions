@@ -299,6 +299,24 @@ describe("docs-check", () => {
     });
   });
 
+  describe("markers", () => {
+    it("fails on a malformed marker anywhere below the docs root, AGENTS.md and dot folders included", async () => {
+      const res = await withFixture("empty", async (ws) => {
+        mkdirSync(join(ws, "docs", ".hidden"), { recursive: true });
+        writeFileSync(join(ws, "docs", "a.md"), "# A page\n");
+        writeFileSync(join(ws, "docs", "AGENTS.md"), "# Agents\n\nText <!-- internal --> text\n");
+        writeFileSync(join(ws, "docs", ".hidden", "b.md"), "<!-- internal -->\nopen\n");
+        return runMain(["docs", "--docs-root", "docs"], ws, {}, () => []);
+      });
+      expect(res.stdout).toContain("docs/AGENTS.md:3: markers: Text <!-- internal --> text");
+      expect(res.stdout).toContain(
+        "docs/.hidden/b.md:1: markers: <!-- internal --> is never closed by <!-- /internal -->",
+      );
+      expect(res.stderr).toContain("docs-check markers: 2 finding(s)");
+      expect(res.status).toBe(1);
+    });
+  });
+
   describe("visibility", () => {
     // The visibility fixtures hold a `docs/` folder: internal by default, public only with `public: true`.
     const visibility = (fixture: string, extra: string[] = [], path = "docs") =>
@@ -360,7 +378,7 @@ describe("docs-check", () => {
     it("fails on nested, unopened, unclosed and not-alone markers, and reads none in a code fence", async () => {
       const res = await visibility("visibility-fail");
       const at = (line: number, text: string) =>
-        expect(res.stdout).toContain(`markers.md:${line}: visibility: ${text}`);
+        expect(res.stdout).toContain(`markers.md:${line}: markers: ${text}`);
       at(9, "<!-- internal --> inside the block opened on line 7 (blocks are not nested)");
       at(12, "<!-- /internal --> with no <!-- internal --> before it");
       at(13, "<!-- /internal --> with no <!-- internal --> before it");
@@ -391,7 +409,10 @@ describe("docs-check", () => {
 
     it("reports the count and exits 1", async () => {
       const res = await visibility("visibility-fail");
-      expect(res.stderr).toMatch(/docs-check visibility: 12 finding\(s\)\. A page is public only/);
+      expect(res.stderr).toMatch(/docs-check visibility: 7 finding\(s\)\. A page is public only/);
+      expect(res.stderr).toMatch(
+        /docs-check markers: 5 finding\(s\)\. An internal marker is alone/,
+      );
       expect(res.status).toBe(1);
     });
 

@@ -16,6 +16,8 @@
 //                     `public` and `draft` are literal flags, at most once, `access:` is retired, internal block
 //                     markers are balanced, and a public page has no relative link to a page that is not public or is
 //                     a draft, except inside an internal block
+//   markers           every internal marker is alone on its line, balanced and not nested, in every Markdown file below
+//                     --docs-root (the parser of docs-strip, so the strip never stops on a marker this check passed)
 //   dashes            no em (U+2014) or en (U+2013) dash in prose; fenced and inline code is exempt
 //   source-links      no relative link or blob URL of the repository itself to a source file: name it as a path
 //   privacy           no private host, address or environment name in a public page (see the README)
@@ -395,9 +397,49 @@ function withoutInternalBlocks(md) {
   return lines.join("\n");
 }
 
+// -------------------------------------------------------------------- markers
+
 /**
- * The visibility check: every page below `docsRoot` has well-formed `public` and `draft` front matter lines, no
- * `access:` line and balanced internal markers, and a page with `public: true` links to no page without it or with
+ * Every Markdown file below `dir`, dot entries and agent files included (relative to `dir`, "/" separated, sorted):
+ * the files docs-strip reads. Symlinks, `.git` and `node_modules` are skipped.
+ */
+function allMarkdown(dir, rel = "") {
+  const files = [];
+  for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+    if (e.isSymbolicLink() || e.name === ".git" || e.name === "node_modules") continue;
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) files.push(...allMarkdown(dir, r));
+    else if (e.name.endsWith(".md")) files.push(r);
+  }
+  return files.sort();
+}
+
+/**
+ * The markers check: a malformed, inline, unbalanced or nested internal marker in any Markdown file below `roots`
+ * (absolute folders; a file is read once). It is the parser of docs-strip, so a marker that fails here is one the strip
+ * would stop on at mirror time. File names are relative to `cwd`.
+ */
+function checkMarkers({ cwd, roots }) {
+  const found = [];
+  const seen = new Set();
+  for (const root of roots) {
+    if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const rel of allMarkdown(root)) {
+      const abs = join(root, rel);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      const name = relative(cwd, abs).split(sep).join("/");
+      for (const e of internalBlocks(readFileSync(abs, "utf8")).errors) {
+        found.push(`${name}:${e.line}: markers: ${e.message}`);
+      }
+    }
+  }
+  return { found: found.sort(), read: seen.size };
+}
+
+/**
+ * The visibility check: every page below `docsRoot` has well-formed `public` and `draft` front matter lines and no
+ * `access:` line (the markers are the `markers` check), and a page with `public: true` links to no page without it or with
  * `draft: true`, except inside an internal block. File names are relative to `docsRoot`.
  * `{ found, pages, publicPages, draftPages, publicMd }`; `publicMd` is [{ name, md }] for the pages with
  * `public: true`, their internal blocks emptied.
@@ -420,7 +462,6 @@ function checkVisibility({ docsRoot }) {
     if (flags.public) result.publicPages++;
     if (flags.draft) result.draftPages++;
     for (const e of flags.errors) found.push(`${rel}:${e.line}: visibility: ${e.message}`);
-    for (const e of blocks.errors) found.push(`${rel}:${e.line}: visibility: ${e.message}`);
     if (!flags.public) continue;
     result.publicMd.push({ name: rel, md: withoutInternalBlocks(md) });
     for (const { line, target } of relativeLinks(md)) {
@@ -1104,6 +1145,14 @@ async function run(argv, env, cwd, log, error, lint, fetch) {
         `${n} link(s) to a source file. A page links to pages and pictures; it names a source file as a code-font path from the repository root.`,
     },
   );
+  const markers = checkMarkers({ cwd, roots: [docsRoot] });
+  checks.push({
+    name: "markers",
+    found: markers.found,
+    ok: `${markers.read} Markdown files below ${opts.docsRoot}, every internal marker is alone on its line, balanced and not nested`,
+    bad: (n) =>
+      `${n} finding(s). An internal marker is alone on its line, outside fenced code, balanced and not nested; docs-strip stops on the same lines when it makes the public copy.`,
+  });
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
     checks.push({ name: "visibility", found: [], ok: "no docs folder, nothing checked" });
     if (!publicRepo) {
