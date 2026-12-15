@@ -13,13 +13,20 @@ tasks:
       - npm run bundle
 
   docs:
-    desc: Check the docs and the Markdown of this public repository (needs network; GITHUB_TOKEN is used when set)
-    # The `docs` CI job runs the same through the ./docs-check action. The test
-    # fixtures hold bad examples on purpose.
+    desc: Check the docs, and every text file of this public repository for anything internal (needs network; GITHUB_TOKEN is used when set)
+    # The `docs` CI job runs the same through the ./docs-check and ./public-check
+    # actions. The test fixtures and the four test files that build bad examples
+    # on purpose are skipped. `renovate` is the org preset repository that
+    # .github/renovate.json5 extends: it is private, Renovate reads it with the
+    # runner's token, and no public name replaces it (known exception, see the
+    # public-check README).
     cmds:
+      - node docs-check/check.mjs docs --repo pyck-ai/github-actions
       - >-
-        node docs-check/check.mjs docs --repo pyck-ai/github-actions --public-repo
-        --public-skip tests/fixtures --privacy-allow .github/privacy-allow.txt
+        node public-check/check.mjs . --public-repo --repo pyck-ai/github-actions
+        --public-repos renovate
+        --public-skip tests/fixtures,tests/public-check.test.ts,tests/docs-check.test.ts,public-check/privacy.test.mjs,public-check/public-repo.test.mjs
+        --privacy-allow .github/privacy-allow.txt
 
   ci:
     desc: Run every check CI runs

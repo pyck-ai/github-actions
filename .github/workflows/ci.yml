@@ -78,8 +78,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # ghalint comes from the runner image (pyck-ai/baseimages all-in-one,
-      # which pyck-ai/github-runner builds on), so nothing is downloaded here.
+      # ghalint comes from the runner image (the baseimages all-in-one image,
+      # which the runner image builds on), so nothing is downloaded here.
       - name: Check workflows and actions against the ghalint policies
         run: task ghalint
 
@@ -98,9 +98,10 @@ jobs:
       - name: Scan history for secrets
         uses: ./gitleaks
 
-  # This repository is public: docs-check runs its `public-repo` check (the
-  # visibility comes from the event payload), so a Markdown file here can never
-  # hold an internal page, an internal block or a link to a private repository.
+  # This repository is public: public-check (the visibility comes from the
+  # event payload) reads every text file, so nothing here can hold an internal
+  # page, an internal block, a reference to a private repository or an internal
+  # host. docs-check keeps the documentation rules (headings, dashes, links).
   docs:
     permissions:
       contents: read
@@ -112,12 +113,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the docs and the Markdown of a public repository
+      - name: Check the docs
         uses: ./docs-check
+
+      - name: Check that nothing internal is in this public repository
+        uses: ./public-check
         with:
           repo-visibility: ${{ github.event.repository.visibility }}
-          # The test fixtures hold bad examples on purpose.
-          public-skip: tests/fixtures
+          # The test fixtures and these four test files hold bad examples on
+          # purpose. `renovate` is the private org preset repository that
+          # .github/renovate.json5 extends (known exception, see the
+          # public-check README).
+          public-skip: tests/fixtures,tests/public-check.test.ts,tests/docs-check.test.ts,public-check/privacy.test.mjs,public-check/public-repo.test.mjs
+          public-repos: renovate
           privacy-allow: .github/privacy-allow.txt
           token: ${{ github.token }}
 
