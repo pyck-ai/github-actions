@@ -78,6 +78,17 @@ describe("action metadata", () => {
     );
   });
 
+  it("docs-strip is a node24 action with its two inputs", () => {
+    const doc = parse(readFileSync(join(root, "docs-strip", "action.yml"), "utf8")) as {
+      inputs: Record<string, { default: string }>;
+      runs: { using: string; main: string };
+    };
+    expect(doc.runs).toEqual({ using: "node24", main: "strip.mjs" });
+    expect(Object.keys(doc.inputs).sort()).toEqual(["docs-root", "path"]);
+    expect(doc.inputs["path"]?.default).toBe(".");
+    expect(doc.inputs["docs-root"]?.default).toBe("docs");
+  });
+
   it("jev-check exposes run-script and image, set by a step that runs first", () => {
     const doc = parse(readFileSync(join(root, "jev-check", "action.yml"), "utf8")) as {
       outputs: Record<string, { value: string }>;

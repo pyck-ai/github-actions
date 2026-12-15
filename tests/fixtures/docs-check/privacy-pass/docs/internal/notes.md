@@ -1,6 +1,6 @@
 ---
 title: Notes
-access: internal
+public: false
 ---
 
 # Notes

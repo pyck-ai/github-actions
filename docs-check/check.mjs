@@ -12,15 +12,16 @@
 //   self-links        no github.com URL of a file or folder of the repository itself: a relative link instead
 //   markdownlint      markdownlint-cli2 on the folder's Markdown, through the first of: `bunx` on PATH,
 //                     the npx bundled with the Node running this script, `npx` on PATH (see lintCommand)
-//   access            docs are public by default: every page below --docs-root says `access: internal` when it sits
-//                     below a folder named `internal` and `access: public` everywhere else, and a public page has
-//                     no relative link to an internal page
+//   visibility        docs are internal by default: a page is public only with the front matter line `public: true`;
+//                     `public` and `draft` are literal flags, at most once, `access:` is retired, internal block
+//                     markers are balanced, and a public page has no relative link to a page that is not public or is
+//                     a draft, except inside an internal block
 //   privacy           no private host, address or environment name in a public page (see the README)
 //   source-refs       no comment in a tracked source file points into --docs-root (see the README)
-// The first four read the same files: the folder's *.md, skipping dot entries, symlinks, folders named `internal` and
-// files named AGENTS.md or CLAUDE.md (agent instructions, not pages).
-// access reads every *.md below --docs-root, folders named `internal` included (the other skips still apply).
-// privacy reads the pages below --docs-root that the access check treats as public: the same files as the first four.
+// The first four read the same files: the folder's *.md, skipping dot entries, symlinks and files named AGENTS.md or
+// CLAUDE.md (agent instructions, not pages). A folder named `internal` is an ordinary folder.
+// visibility reads every *.md below --docs-root (the same skips).
+// privacy reads the pages below --docs-root with `public: true`, their internal blocks left out.
 // Exit 0 when nothing is found, 1 when a check finds something, 2 for a bad path or option.
 
 import { spawnSync } from "node:child_process";
@@ -36,6 +37,7 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { internalBlocks, pageFlags } from "../docs-strip/strip.mjs";
 
 const MARKDOWNLINT_VERSION = "0.23.1";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,15 +52,14 @@ class UsageError extends Error {}
 // Agent instructions, not pages: no check reads them.
 const AGENT_FILES = new Set(["AGENTS.md", "CLAUDE.md"]);
 
-/** The Markdown files below `dir`, relative to `dir`, sorted; folders named `internal` only when `withInternal`. */
-function markdownFiles(dir, rel = "", withInternal = false) {
+/** The Markdown files below `dir`, relative to `dir`, sorted. A folder named `internal` is an ordinary folder. */
+function markdownFiles(dir, rel = "") {
   const files = [];
   for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
     if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
     const r = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory()) {
-      if (withInternal || e.name !== "internal") files.push(...markdownFiles(dir, r, withInternal));
-    } else if (e.name.endsWith(".md") && !AGENT_FILES.has(e.name)) files.push(r);
+    if (e.isDirectory()) files.push(...markdownFiles(dir, r));
+    else if (e.name.endsWith(".md") && !AGENT_FILES.has(e.name)) files.push(r);
   }
   return files.sort();
 }
@@ -273,37 +274,10 @@ function checkSelfLinks(dir, files, repo, root) {
   );
 }
 
-// -------------------------------------------------------------------- access
+// ---------------------------------------------------------------- visibility
 
-const ACCESS_KEY = /^["']?access["']?\s*:/i;
-const ACCESS_LINE = /^access: (public|internal)$/;
-
-/**
- * The `access` key of one Markdown file's front matter, read as lines like the docs site does: `{ value, errors }`.
- * `value` is "public" or "internal" when the key is written exactly as one top-level line `access: public` or
- * `access: internal`, else null. `errors` is [{ line, twice, text }] for a top-level line that names the key in another
- * form (a capital letter, quotes, another value) and, with `twice` the line of the first one, for a second key line;
- * empty when the key is missing.
- */
-export function accessKey(md) {
-  const lines = md.split(/\r?\n/);
-  const end = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
-  const errors = [];
-  let value = null;
-  let first = 0;
-  for (let n = 1; n < end; n++) {
-    if (!ACCESS_KEY.test(lines[n])) continue;
-    if (first) {
-      errors.push({ line: n + 1, twice: first, text: lines[n].trim() });
-      continue;
-    }
-    first = n + 1;
-    const ok = ACCESS_LINE.exec(lines[n]);
-    if (ok) value = ok[1];
-    else errors.push({ line: n + 1, twice: 0, text: lines[n].trim() });
-  }
-  return { value: errors.length ? null : value, errors };
-}
+// The page flags (`public`, `draft`) and the internal blocks are read by ../docs-strip/strip.mjs, the code that makes
+// the public copy, so this check and the copy cannot disagree.
 
 /**
  * The relative links of one Markdown file: [{ line, target }], `target` as written without `#anchor` and `?query`.
@@ -340,49 +314,45 @@ function isBelow(dir, file) {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-const posix = (p) => p.split(sep).join("/");
-
-/** True when the path (relative to the docs root, "/" separated) sits below a folder named `internal`. */
-const inInternalFolder = (rel) => rel.split("/").slice(0, -1).includes("internal");
+/** `md` with the lines of its internal blocks emptied, so line numbers stay: what the public copy shows, to the line. */
+function withoutInternalBlocks(md) {
+  const { blocks } = internalBlocks(md);
+  if (!blocks.length) return md;
+  const lines = md.split(/\r?\n/);
+  for (const { open, close } of blocks) for (let n = open; n <= close; n++) lines[n - 1] = "";
+  return lines.join("\n");
+}
 
 /**
- * The access check: every page below `docsRoot` (a SUMMARY.md excepted) says `access: internal` when it sits below a
- * folder named `internal` and `access: public` everywhere else, and a public page links to no file below such a folder.
- * File names are relative to `docsRoot`. `{ found, pages, publicPages }`.
+ * The visibility check: every page below `docsRoot` has well-formed `public` and `draft` front matter lines, no
+ * `access:` line and balanced internal markers, and a page with `public: true` links to no page without it or with
+ * `draft: true`, except inside an internal block. File names are relative to `docsRoot`.
+ * `{ found, pages, publicPages, draftPages, publicMd }`; `publicMd` is [{ name, md }] for the pages with
+ * `public: true`, their internal blocks emptied.
  */
-function checkAccess({ docsRoot }) {
+function checkVisibility({ docsRoot }) {
   const found = [];
-  let pages = 0;
-  let publicPages = 0;
-  for (const rel of markdownFiles(docsRoot, "", true)) {
-    if (rel.split("/").pop() === "SUMMARY.md") continue;
+  const cache = new Map();
+  const info = (abs) => {
+    if (!cache.has(abs)) {
+      const md = readFileSync(abs, "utf8");
+      cache.set(abs, { md, flags: pageFlags(md), blocks: internalBlocks(md) });
+    }
+    return cache.get(abs);
+  };
+  const result = { found, pages: 0, publicPages: 0, draftPages: 0, publicMd: [] };
+  for (const rel of markdownFiles(docsRoot)) {
     const abs = join(docsRoot, rel);
-    const isPublic = !inInternalFolder(rel);
-    const name = rel;
-    const want = isPublic ? "public" : "internal";
-    const md = readFileSync(abs, "utf8");
-    pages++;
-    if (isPublic) publicPages++;
-    const { value, errors } = accessKey(md);
-    for (const e of errors) {
-      found.push(
-        e.twice
-          ? `${name}:${e.line}: access: key twice, ${e.text} (first on line ${e.twice}; write it once)`
-          : `${name}:${e.line}: ${e.text} (wrong form: write exactly "access: ${want}", lowercase, no quotes)`,
-      );
-    }
-    if (!errors.length && value === null) {
-      found.push(`${name}:1: access: missing (write "access: ${want}" in the front matter)`);
-    } else if (value && value !== want) {
-      const line = md.split(/\r?\n/).findIndex((l) => ACCESS_LINE.test(l)) + 1;
-      found.push(
-        isPublic
-          ? `${name}:${line}: access: internal outside an internal/ folder, so it is published (move the page into an internal/ folder, or write "access: public")`
-          : `${name}:${line}: access: public below an internal/ folder, so it is not published (move the page out of internal/, or write "access: internal")`,
-      );
-    }
-    if (!isPublic) continue;
+    const { md, flags, blocks } = info(abs);
+    result.pages++;
+    if (flags.public) result.publicPages++;
+    if (flags.draft) result.draftPages++;
+    for (const e of flags.errors) found.push(`${rel}:${e.line}: visibility: ${e.message}`);
+    for (const e of blocks.errors) found.push(`${rel}:${e.line}: visibility: ${e.message}`);
+    if (!flags.public) continue;
+    result.publicMd.push({ name: rel, md: withoutInternalBlocks(md) });
     for (const { line, target } of relativeLinks(md)) {
+      if (blocks.blocks.some((b) => line >= b.open && line <= b.close)) continue;
       let path = target;
       try {
         path = decodeURIComponent(target);
@@ -390,14 +360,16 @@ function checkAccess({ docsRoot }) {
         // keep the target as written
       }
       const to = resolve(dirname(abs), path);
-      if (!isBelow(docsRoot, to) || !inInternalFolder(posix(relative(docsRoot, to)))) continue;
+      if (!to.endsWith(".md") || !isBelow(docsRoot, to)) continue;
       if (!statSync(to, { throwIfNoEntry: false })?.isFile()) continue;
+      const targetFlags = info(to).flags;
+      if (targetFlags.public && !targetFlags.draft) continue;
       found.push(
-        `${name}:${line}: access: link to ${target}, an internal page (not published; write plain text instead)`,
+        `${rel}:${line}: visibility: link to ${target}, ${targetFlags.draft ? "a draft" : "an internal"} page (not in the public copy; write plain text, or put the link inside an internal block)`,
       );
     }
   }
-  return { found, pages, publicPages };
+  return result;
 }
 
 // ------------------------------------------------------------------- privacy
@@ -544,17 +516,15 @@ export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
   return out;
 }
 
-/** The privacy check: every public page below `docsRoot` (not below a folder named `internal`). */
-function checkPrivacy({ docsRoot, allow, deny }) {
+/** The privacy check: every page with `public: true` (`pages`: [{ name, md }], internal blocks left out). */
+function checkPrivacy({ pages, allow, deny }) {
   const found = [];
-  let pages = 0;
-  for (const rel of markdownFiles(docsRoot)) {
-    pages++;
-    for (const h of privacyHits(readFileSync(join(docsRoot, rel), "utf8"), allow, deny)) {
-      found.push(`${rel}:${h.line}: privacy: ${h.match} (${h.why})`);
+  for (const { name, md } of pages) {
+    for (const h of privacyHits(md, allow, deny)) {
+      found.push(`${name}:${h.line}: privacy: ${h.match} (${h.why})`);
     }
   }
-  return { found, pages };
+  return { found, pages: pages.length };
 }
 
 // --------------------------------------------------------------- source-refs
@@ -933,25 +903,29 @@ function run(argv, env, cwd, log, error, lint) {
   ];
   const docsRoot = resolve(cwd, opts.docsRoot);
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
-    checks.push({ name: "access", found: [], ok: "no docs folder, nothing checked" });
+    checks.push({ name: "visibility", found: [], ok: "no docs folder, nothing checked" });
     checks.push({ name: "privacy", found: [], ok: "no docs folder, nothing checked" });
     checks.push({ name: "source-refs", found: [], ok: "no docs folder, nothing checked" });
   } else {
-    const access = checkAccess({ docsRoot });
+    const visibility = checkVisibility({ docsRoot });
     checks.push({
-      name: "access",
-      found: access.found,
-      ok: `${access.pages} pages, ${access.publicPages} public, ${access.pages - access.publicPages} internal, no finding`,
+      name: "visibility",
+      found: visibility.found,
+      ok: `${visibility.pages} pages, ${visibility.publicPages} public, ${visibility.pages - visibility.publicPages} internal, ${visibility.draftPages} draft, no finding`,
       bad: (n) =>
-        `${n} finding(s). Every page below ${opts.docsRoot} says "access: internal" below a folder named internal and "access: public" elsewhere, and a public page links only to public pages.`,
+        `${n} finding(s). A page is public only with the front matter line "public: true"; "public" and "draft" are written exactly "public: true" or "draft: true", the "access:" key is retired, internal markers are balanced, and a public page links only to public pages that are no draft, unless the link sits inside an internal block.`,
     });
-    const privacy = checkPrivacy({ docsRoot, allow: privacyAllow, deny: privacyDeny });
+    const privacy = checkPrivacy({
+      pages: visibility.publicMd,
+      allow: privacyAllow,
+      deny: privacyDeny,
+    });
     checks.push({
       name: "privacy",
       found: privacy.found,
       ok: `${privacy.pages} pages, no finding`,
       bad: (n) =>
-        `${n} finding(s). Public pages name no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), move the detail to a page below internal/, or add a public host to privacy-allow.`,
+        `${n} finding(s). Public pages name no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), move the detail to a page without "public: true" or into an internal block, or add a public host to privacy-allow.`,
     });
     // The docs folder as git names it: relative to the repository root, forward slashes, no trailing slash.
     const docsName = relative(cwd, docsRoot).split(sep).join("/");

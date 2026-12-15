@@ -99,7 +99,7 @@ test("source-refs passes with a note in a folder that is no git work tree", asyn
   const ws = mkdtempSync(join(tmpdir(), "source-refs-"));
   try {
     mkdirSync(join(ws, "docs"));
-    writeFileSync(join(ws, "docs", "a.md"), "---\naccess: public\n---\n# Title\n");
+    writeFileSync(join(ws, "docs", "a.md"), "---\npublic: true\n---\n# Title\n");
     writeFileSync(join(ws, "a.go"), "// see docs/a.md\n");
     const out = [];
     const status = await main({

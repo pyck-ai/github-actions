@@ -1,6 +1,6 @@
 ---
 title: Extra
-access: public
+public: true
 ---
 
 # Extra

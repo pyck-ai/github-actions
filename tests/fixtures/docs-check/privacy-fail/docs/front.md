@@ -1,6 +1,6 @@
 ---
 title: Front
-access: public
+public: true
 note: see front-thing.pyck.cloud
 ---
 

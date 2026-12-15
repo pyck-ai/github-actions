@@ -1,6 +1,6 @@
 ---
 title: Page
-access: public
+public: true
 ---
 
 # Page

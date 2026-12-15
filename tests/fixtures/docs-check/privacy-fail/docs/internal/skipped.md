@@ -1,6 +1,6 @@
 ---
 title: Skipped
-access: internal
+public: false
 ---
 
 # Skipped

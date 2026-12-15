@@ -1,5 +1,0 @@
----
-Access: public
----
-
-# Capital

@@ -1,6 +1,6 @@
 ---
 title: Guide
-access: public
+public: true
 ---
 
 # Guide

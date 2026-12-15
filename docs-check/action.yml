@@ -3,11 +3,14 @@ description: >-
   Checks a docs folder: sentence-case headings, no links to pyck-ai/guidelines,
   no github.com links to files of the repository itself and markdownlint-cli2
   (pinned). Reads the folder's Markdown, skipping dot
-  entries, symlinks, folders named `internal` and files named AGENTS.md or
+  entries, symlinks and files named AGENTS.md or
   CLAUDE.md. A missing folder or one with no
-  Markdown file fails. A fifth check, `access`, reads every Markdown file below
-  `docs-root` and keeps the `access:` front matter key in line with the place:
-  `internal` below a folder named `internal`, `public` everywhere else. A sixth
+  Markdown file fails. A fifth check, `visibility`, reads every Markdown file
+  below `docs-root`: a page is public only with the front matter line
+  `public: true`; `public` and `draft` are literal flags, at most once, the
+  `access:` key is retired, `<!-- internal -->` blocks are balanced, and a
+  public page links to no page that is not public or is a draft, except inside
+  an internal block. A sixth
   check, `privacy`, reads the public pages below `docs-root` and fails on a host
   or address under pyck.cloud, pyck.dev, pyck.ai or pyck.io that is not on the
   allow list, on environment and cluster name patterns and on the words of the
@@ -36,9 +39,8 @@ inputs:
     default: ""
   docs-root:
     description: >-
-      Folder whose every Markdown file (folders named `internal` included) the
-      `access` check reads, relative to the workspace. Pages below a folder
-      named `internal` must say `access: internal`, all others `access: public`.
+      Folder whose every Markdown file the `visibility` check reads, relative
+      to the workspace. The `privacy` and `source-refs` checks use it too.
       A folder that does not exist means the check passes with a note.
     required: false
     default: docs
