@@ -89,7 +89,13 @@ function spawnScript(args: string[], cwd: string): RunResult {
   const res = spawnSync("node", [script, ...withoutAccess(args)], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "pyck-ai/example" },
+    // No event payload: the one of a public repository's CI run would switch the public-repo check on.
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: "",
+      GITHUB_EVENT_PATH: "",
+      GITHUB_REPOSITORY: "pyck-ai/example",
+    },
     timeout: 120_000,
   });
   return { status: res.status as number, stdout: res.stdout, stderr: res.stderr };
