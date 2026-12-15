@@ -6,7 +6,7 @@
 //   node docs-check/check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>]
 //                             [--docs-root <dir>] [--privacy-allow <file>] [--privacy-deny <file>]
 // run from the root of the repository (self-links resolves paths against it).
-// The checks (the first two adapted from pyck-ai/docs-poc at 9ec8c73, directory mode):
+// The checks (the first two adapted from an earlier internal docs checker, directory mode):
 //   headings          sentence case for every heading, the frontmatter `title` and the link texts of SUMMARY.md
 //   guideline-links   no link to pyck-ai/guidelines
 //   self-links        no github.com URL of a file or folder of the repository itself: a relative link instead
