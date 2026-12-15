@@ -17,6 +17,7 @@
 //                     markers are balanced, and a public page has no relative link to a page that is not public or is
 //                     a draft, except inside an internal block
 //   dashes            no em (U+2014) or en (U+2013) dash in prose; fenced and inline code is exempt
+//   source-links      no relative link or blob URL of the repository itself to a source file: name it as a path
 //   privacy           no private host, address or environment name in a public page (see the README)
 //   source-refs       no comment in a tracked source file points into --docs-root (see the README)
 // The first four read the same files: the folder's *.md, skipping dot entries, symlinks and files named AGENTS.md or
@@ -233,6 +234,70 @@ function checkDashes(dir, files) {
   return files.flatMap((file) =>
     dashHits(readFileSync(join(dir, file), "utf8")).map(
       (h) => `${file}:${h.line}: ${h.name} (restructure the sentence, do not swap in a hyphen)`,
+    ),
+  );
+}
+
+// ------------------------------------------------------------- source links
+
+// File types that are source or configuration: a docs page names them as a path, it does not link to them. Pages,
+// pictures, PDFs and other downloads are no source.
+const SOURCE_EXTENSIONS = new Set(
+  (
+    "go mod sum work ts tsx mts cts js jsx mjs cjs json json5 jsonc yml yaml toml ini env sh bash zsh fish py rb rs " +
+    "java kt kts swift c h cc cpp hpp cs php lua ex exs proto sql graphql gql tmpl gotmpl tpl tf tfvars hcl mk " +
+    "gradle xml html htm css scss vue svelte lock"
+  ).split(" "),
+);
+const SOURCE_NAMES =
+  /^(?:Dockerfile(?:\..+)?|Containerfile|Makefile|GNUmakefile|Taskfile|Jenkinsfile)$/;
+
+/** True when the link target `path` (no query or anchor) names a source or configuration file. */
+export function isSourceTarget(path) {
+  const base = path.endsWith("/") ? "" : path.slice(path.lastIndexOf("/") + 1);
+  if (!base) return false;
+  if (SOURCE_NAMES.test(base)) return true;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 && SOURCE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * The links of one Markdown file to a source file: [{ line, target }], relative links and blob URLs of the
+ * repository itself (`repo`, "owner/name"; "" for none). Fenced and inline code are skipped.
+ */
+export function sourceLinks(md, { repo = "" } = {}) {
+  const out = [];
+  for (const { line, target } of relativeLinks(md)) {
+    if (isSourceTarget(target)) out.push({ line, target });
+  }
+  if (repo) {
+    const url = new RegExp(
+      `https?://github\\.com/${escapeRe(repo)}(?![\\w.-])/blob/([^\\s)"'<>\`#?]+)`,
+      "gi",
+    );
+    let fence = null;
+    md.split(/\r?\n/).forEach((text, n) => {
+      const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (f) {
+        if (!fence) fence = f[1];
+        else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+        return;
+      }
+      if (fence) return;
+      const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
+      for (const m of plain.matchAll(url)) {
+        if (isSourceTarget(m[1])) out.push({ line: n + 1, target: m[0] });
+      }
+    });
+  }
+  return out.sort((a, b) => a.line - b.line);
+}
+
+function checkSourceLinks(dir, files, repo) {
+  return files.flatMap((file) =>
+    sourceLinks(readFileSync(join(dir, file), "utf8"), { repo }).map(
+      (h) =>
+        `${file}:${h.line}: link to the source file ${h.target} (name the file as a code-font path from the repository root instead, for example \`backend/x/main.go\`)`,
     ),
   );
 }
@@ -1023,13 +1088,22 @@ async function run(argv, env, cwd, log, error, lint, fetch) {
       ...(await publicRepoChecks({ cwd, docsRoot, opts, env, fetch, privacyAllow, privacyDeny })),
     );
   }
-  checks.push({
-    name: "dashes",
-    found: checkDashes(dir, files),
-    ok: `no em or en dash in the prose of ${files.length} pages`,
-    bad: (n) =>
-      `${n} em or en dash(es) in prose. Restructure the sentence, do not swap in a hyphen. Code (fenced or inline) is exempt.`,
-  });
+  checks.push(
+    {
+      name: "dashes",
+      found: checkDashes(dir, files),
+      ok: `no em or en dash in the prose of ${files.length} pages`,
+      bad: (n) =>
+        `${n} em or en dash(es) in prose. Restructure the sentence, do not swap in a hyphen. Code (fenced or inline) is exempt.`,
+    },
+    {
+      name: "source-links",
+      found: checkSourceLinks(dir, files, repo),
+      ok: `no link to a source file in ${files.length} pages`,
+      bad: (n) =>
+        `${n} link(s) to a source file. A page links to pages and pictures; it names a source file as a code-font path from the repository root.`,
+    },
+  );
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
     checks.push({ name: "visibility", found: [], ok: "no docs folder, nothing checked" });
     if (!publicRepo) {

@@ -244,7 +244,7 @@ describe("docs-check", () => {
     });
   });
 
-  describe("dashes", () => {
+  describe("dashes and source links", () => {
     const pages = (files: Record<string, string>) =>
       withFixture("empty", async (ws) => {
         for (const [name, text] of Object.entries(files)) {
@@ -268,12 +268,33 @@ describe("docs-check", () => {
       expect(res.status).toBe(1);
     });
 
-    it("passes on a page without dashes", async () => {
+    it("fails on a relative link or a blob URL to a source file, not on pages and pictures", async () => {
+      const res = await pages({
+        "docs/a.md":
+          "# A page\n\n[go](../backend/main.go) [sql](q.sql#L3) [page](b.md) ![pic](pic.png) [dir](../backend/)\n" +
+          "[blob](https://github.com/pyck-ai/example/blob/main/ci.yaml#L1) [other](https://github.com/acme/x/blob/main/a.go)\n" +
+          "`[code](x.go)`\n",
+        "docs/b.md": "# B\n",
+      });
+      expect(res.stdout).toContain(
+        "a.md:3: link to the source file ../backend/main.go (name the file",
+      );
+      expect(res.stdout).toContain("a.md:3: link to the source file q.sql");
+      expect(res.stdout).toContain(
+        "a.md:4: link to the source file https://github.com/pyck-ai/example/blob/main/ci.yaml",
+      );
+      expect(res.stdout).not.toMatch(/b\.md|pic\.png|backend\/ |acme|x\.go/);
+      expect(res.stderr).toContain("docs-check source-links: 3 link(s) to a source file");
+      expect(res.status).toBe(1);
+    });
+
+    it("passes on a page without dashes and source links", async () => {
       const res = await pages({
         "docs/a.md": "# A page\n\nSee [b](b.md).\n",
         "docs/b.md": "# B\n",
       });
       expect(res.stdout).toContain("docs-check dashes: no em or en dash in the prose of 2 pages");
+      expect(res.stdout).toContain("docs-check source-links: no link to a source file in 2 pages");
       expect(res.status).toBe(0);
     });
   });
