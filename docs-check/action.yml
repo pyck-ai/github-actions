@@ -1,29 +1,25 @@
 name: docs-check
 description: >-
   Checks a docs folder: sentence-case headings, no links to pyck-ai/guidelines,
-  no github.com links to files of the repository itself and markdownlint-cli2
-  (pinned). Reads the folder's Markdown, skipping dot
-  entries, symlinks and files named AGENTS.md or
-  CLAUDE.md. A missing folder or one with no
-  Markdown file fails. A fifth check, `visibility`, reads every Markdown file
-  below `docs-root`: a page is public only with the front matter line
+  no github.com links to files of the repository itself, no link to a source
+  file, no em or en dash in prose, markdownlint-cli2 (pinned). Reads the
+  folder's Markdown, skipping dot entries, symlinks and files named AGENTS.md
+  or CLAUDE.md. A missing folder or one with no Markdown file fails. A
+  `markers` check reads every Markdown file below `docs-root` with the
+  parser of docs-strip and fails on an internal marker that is inline,
+  unbalanced or nested. A `visibility` check reads every Markdown file below
+  `docs-root`: a page is public only with the front matter line
   `public: true`; `public` and `draft` are literal flags, at most once, the
-  `access:` key is retired, `<!-- internal -->` blocks are balanced, and a
-  public page links to no page that is not public or is a draft, except inside
-  an internal block. A sixth
-  check, `privacy`, reads the public pages below `docs-root` and fails on a host
-  or address under pyck.cloud, pyck.dev, pyck.ai or pyck.io that is not on the
-  allow list, on environment and cluster name patterns and on the words of the
-  repository's deny list. A seventh check, `source-refs`, reads the comments of
-  the repository's tracked source files and fails on a comment that points into
-  `docs-root`. Plain Node; markdownlint runs through `npx`, which needs
-  network on first use. In a public repository (input `repo-visibility`) an
-  eighth check, `public-repo`, reads every Markdown file of the repository and
-  fails on a page that is not `public: true` below `docs-root`, on a
-  `public: false` or `draft: true` page anywhere, on any internal block marker,
-  on a link to such a page and on a URL of a pyck-ai repository that is not
-  public; the privacy check then reads every file too. Runs locally as
-  `node docs-check/check.mjs <path>`.
+  `access:` key is retired, and a public page links to no page that is not
+  public or is a draft, except inside an internal block. A `privacy` check
+  reads the public pages below `docs-root` and fails on a host or address under
+  pyck.cloud, pyck.dev, pyck.ai or pyck.io that is not on the allow list, on
+  environment and cluster name patterns and on the words of the repository's
+  deny list. A `source-refs` check reads the comments of the repository's
+  tracked source files and fails on a comment that points into `docs-root`.
+  What a public repository may hold in all its files is the public-check
+  action. Plain Node; markdownlint runs through `npx`, which needs network on
+  first use. Runs locally as `node docs-check/check.mjs <path>`.
 inputs:
   path:
     description: Docs folder to check, relative to the workspace.
@@ -45,8 +41,9 @@ inputs:
     default: ""
   docs-root:
     description: >-
-      Folder whose every Markdown file the `visibility` check reads, relative
-      to the workspace. The `privacy` and `source-refs` checks use it too.
+      Folder whose every Markdown file the `markers` and `visibility` checks
+      read, relative to the workspace. The `privacy` and `source-refs` checks use
+      it too.
       A folder that does not exist means the check passes with a note.
     required: false
     default: docs
@@ -65,37 +62,6 @@ inputs:
       workspace: one word or one regular expression between slashes (`/.../`)
       per line, matched as whole words, case-insensitive; `#` starts a comment.
       Keep the file private to the repository. Empty means none.
-    required: false
-    default: ""
-  repo-visibility:
-    description: >-
-      Visibility of the repository being checked: `public` switches on the
-      `public-repo` check (and the privacy check then reads every Markdown file
-      of the repository), any other value switches it off. Empty means the
-      visibility in the workflow's event payload (`GITHUB_EVENT_PATH`), which is
-      `private` when the payload does not say.
-    required: false
-    default: ""
-  public-repos:
-    description: >-
-      Comma separated names of pyck-ai repositories known to be public
-      (`name` or `pyck-ai/name`). The `public-repo` check asks the GitHub API
-      about every other pyck-ai repository that a file names in a URL; this list
-      is the answer when the API is not reachable.
-    required: false
-    default: ""
-  public-skip:
-    description: >-
-      Comma separated path prefixes, relative to the workspace, that the
-      `public-repo` check does not read (test fixtures that hold bad examples on
-      purpose).
-    required: false
-    default: ""
-  token:
-    description: >-
-      Token for the GitHub API calls of the `public-repo` check, which needs only
-      read access to public repository metadata. Empty means `GITHUB_TOKEN` of the
-      environment, then unauthenticated calls.
     required: false
     default: ""
 runs:

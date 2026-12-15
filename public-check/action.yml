@@ -1,0 +1,91 @@
+name: public-check
+description: >-
+  Checks that a public repository holds nothing internal, in every tracked text
+  file: no page without `public: true` below `docs-root`, no `public: false` or
+  `draft: true` page anywhere, no internal block marker, no link to such a
+  page, no reference to a pyck-ai repository that is not public (a URL, a git
+  remote or a bare `pyck-ai/<name>`; a Go module path is excepted for now), no
+  host, address or environment name of ours that is not public, and no file
+  below `docs-root` that is not Markdown and that no public page links to.
+  Runs in any repository's CI (the mode is on when the event payload says the
+  repository is public, or `repo-visibility: public` forces it) and on a
+  checked-out tree passed as `path`, such as the stripped copy that a public
+  mirror publishes. Plain Node, no dependencies. Runs locally as
+  `node public-check/check.mjs <path> --public-repo [--json]`.
+inputs:
+  path:
+    description: >-
+      Folder to check, relative to the workspace: a checkout, or the tree that
+      a public mirror publishes.
+    required: false
+    default: .
+  docs-root:
+    description: >-
+      Docs folder below `path`. Every page there must be `public: true`, and a
+      file there that is not Markdown must be linked from a public page. A
+      folder that does not exist means the docs rules do not apply.
+    required: false
+    default: docs
+  repo-visibility:
+    description: >-
+      `public` switches the check on (use it for a mirror tree: the job runs in
+      a private repository, the tree goes to a public one); any other value
+      switches it off. Empty means the visibility in the workflow's event
+      payload (`GITHUB_EVENT_PATH`), which is off when the payload does not
+      say `public`.
+    required: false
+    default: ""
+  repo:
+    description: >-
+      The "owner/name" of the repository that `path` is a copy of, when it is
+      public and may name itself. Empty means `GITHUB_REPOSITORY`, unless
+      `repo-visibility` is `public`, which names no repository.
+    required: false
+    default: ""
+  public-repos:
+    description: >-
+      Comma separated names of pyck-ai repositories known to be public
+      (`name` or `pyck-ai/<name>`). The check asks the GitHub API about every
+      other pyck-ai repository that a file names; this list is the answer when
+      the API is not reachable.
+    required: false
+    default: ""
+  public-skip:
+    description: >-
+      Comma separated path prefixes, relative to `path`, that the check does not
+      read (test fixtures that hold bad examples on purpose).
+    required: false
+    default: ""
+  privacy-allow:
+    description: >-
+      File of extra public hosts, email addresses and names, relative to the
+      workspace. One per line, `#` starts a comment. A line with `@` is an
+      address, a line with `.` a host, any other line an exact name that the
+      environment and cluster name patterns would flag. Added to the built-in
+      list. Empty means none.
+    required: false
+    default: ""
+  privacy-deny:
+    description: >-
+      File of extra private words, relative to the workspace: one word or one
+      regular expression between slashes (`/.../`) per line, matched as whole
+      words, case-insensitive; `#` starts a comment. Keep the file private to
+      the repository. Empty means none.
+    required: false
+    default: ""
+  token:
+    description: >-
+      Token for the GitHub API calls, which need only read access to public
+      repository metadata. Empty means `GITHUB_TOKEN` of the environment, then
+      unauthenticated calls.
+    required: false
+    default: ""
+  json:
+    description: >-
+      `true` prints one JSON document with every finding instead of text lines
+      (see the README). The exit status is the same.
+    required: false
+    default: "false"
+runs:
+  using: node24
+  main: check.mjs

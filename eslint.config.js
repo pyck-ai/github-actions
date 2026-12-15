@@ -28,7 +28,7 @@ export default tseslint.config(
     },
   },
   {
-    // agent-docs-check/check.mjs, docs-check/check.mjs, docs-strip/strip.mjs, gate/check.mjs and signed-commit/commit.mjs are plain Node scripts:
+    // agent-docs-check/check.mjs, docs-check/check.mjs, docs-strip/strip.mjs, public-check/check.mjs, gate/check.mjs and signed-commit/commit.mjs are plain Node scripts:
     // no build step, no bundle, run by the runner's own Node (and locally with
     // `node`). They run under Node, so `process`, `console`, `fetch` and
     // friends are legitimate globals rather than undefined references.
@@ -37,6 +37,7 @@ export default tseslint.config(
       "docs-check/**/*.mjs",
       "docs-strip/**/*.mjs",
       "gate/**/*.mjs",
+      "public-check/**/*.mjs",
       "signed-commit/**/*.mjs",
     ],
     languageOptions: {

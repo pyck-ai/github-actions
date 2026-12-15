@@ -1,0 +1,386 @@
+// What a public repository may hold: the rules of public-check, as functions that read a directory and return
+// findings (`{ file, line, rule, message }`). No output, no exit codes: check.mjs prints them, and a central sweep
+// can import this file and call `scanRepository` on any directory.
+//
+// Plain ESM, Node stdlib only. In a public repository (see README):
+//   - below the docs root, every page says `public: true` and is no draft; elsewhere (README.md, AGENTS.md, ...) a
+//     file must not say `public: false` or `draft: true`,
+//   - no file has an `<!-- internal -->` marker (the strip removes the blocks before the copy is published),
+//   - no relative link names a page that is internal in that sense,
+//   - no text file names a pyck-ai repository that is not public (a URL, a git remote or a bare `pyck-ai/<name>`),
+//     except a Go module path, see `isGoModulePath`; checked through the GitHub API, where unknown counts as not
+//     public: an offline run names the --public-repos list to pass,
+//   - no text file names a host, address or environment of ours that is not public (privacy.mjs),
+//   - every file below the docs root that is not Markdown is linked from a public page (else docs-strip deletes it).
+
+import { spawnSync } from "node:child_process";
+import {
+  lstatSync,
+  openSync,
+  closeSync,
+  readSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { internalBlocks, orphanFiles, pageFlags, relativeLinks } from "../docs-strip/strip.mjs";
+import { privacyHits } from "./privacy.mjs";
+
+const posix = (p) => p.split(sep).join("/");
+
+/** True when `file` is `dir` or below it (both absolute). */
+function isBelow(dir, file) {
+  const rel = relative(dir, file);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** `rel` (relative, "/" separated) is `prefix` or below it; the prefix may end in a slash. */
+const underPrefix = (rel, prefix) => {
+  const p = prefix.replace(/\/+$/, "");
+  return rel === p || rel.startsWith(`${p}/`);
+};
+
+const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+
+/** True when the file at `abs` is a regular text file of at most MAX_TEXT_BYTES: no NUL byte in its first 8 KiB. */
+function isTextFile(abs) {
+  const st = lstatSync(abs, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > MAX_TEXT_BYTES) return false;
+  const fd = openSync(abs, "r");
+  try {
+    const head = Buffer.alloc(Math.min(8192, st.size));
+    readSync(fd, head, 0, head.length, 0);
+    return !head.includes(0);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The text files of the tree at `cwd`, relative to it, "/" separated, sorted, minus `exclude` (path prefixes). In a git
+ * work tree the files `git add -A` would publish (tracked and untracked, not ignored); elsewhere every file below
+ * `cwd`, skipping `.git` and `node_modules`. Symlinks, files over 5 MiB and binary files are not read.
+ */
+export function textFiles(cwd, exclude = []) {
+  const ls = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+    cwd,
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  let files;
+  if (ls.status === 0) files = ls.stdout.toString("utf8").split("\0").filter(Boolean);
+  else {
+    files = [];
+    const walk = (rel) => {
+      for (const e of readdirSync(join(cwd, rel), { withFileTypes: true })) {
+        const r = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isSymbolicLink() || e.name === ".git" || e.name === "node_modules") continue;
+        if (e.isDirectory()) walk(r);
+        else files.push(r);
+      }
+    };
+    walk("");
+  }
+  return [...new Set(files)]
+    .filter((f) => !exclude.some((x) => underPrefix(f, x)))
+    .filter((f) => isTextFile(join(cwd, f)))
+    .sort();
+}
+
+// --------------------------------------------------------------- repository names
+
+const REPO_URL =
+  /(?:github\.com[/:]|raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)pyck-ai\/([A-Za-z0-9._-]+)/gi;
+// `pyck-ai/<name>` written bare, in prose, a comment or a `uses:` line. Not after a "/", a word character, ".", "-"
+// or "@": `ghcr.io/pyck-ai/image` is an image, `@pyck-ai/pkg` an npm scope, and a URL is read by REPO_URL.
+const BARE_REPO = /(?<![\w./@:-])pyck-ai\/([A-Za-z0-9][A-Za-z0-9._-]*)/gi;
+
+// The first path segment of a GitHub URL that is no Go package: `.../<repo>/issues/3` is a link.
+const GITHUB_SECTIONS = new Set(
+  "issues pull pulls blob tree raw commit commits releases actions wiki compare tags branches discussions projects security settings archive milestone milestones labels packages".split(
+    " ",
+  ),
+);
+
+const GO_FILES = /(?:^|\/)(?:go\.mod|go\.sum|go\.work|go\.work\.sum)$|\.go$|\.(?:tmpl|gotmpl)$/;
+// What stands before a Go package or module path in a command or a go.mod line.
+const GO_COMMAND =
+  /(?:\bgo\s+(?:run|get|install|doc|list|build|test|tool|vet|generate)\s+(?:-\S+\s+)*|\b(?:module|require)\s+|=>\s*)$/;
+
+/**
+ * TEMPORARY EXEMPTION, rule `go-module-path`. A Go module or import path (`github.com/pyck-ai/<repo>/<package>`)
+ * names a private repository, but the Go tool needs it spelled so, and the public mirror still holds Go code that
+ * imports private modules of the monorepo under that name. Until it does not, those paths are no finding. The plan
+ * is `replace` directives in go.mod that are filtered on the public mirror; when that lands, delete this function
+ * and its one call in `repoRefs`, and a Go module path fails like any other reference to a private repository.
+ *
+ * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `git@`), is no GitHub section
+ * (`/issues/3`), and serves as a Go path by where it stands:
+ *   - in a Go file (`*.go`, go.mod, go.sum, go.work, go.work.sum) or a Go code-generation template (`*.tmpl`,
+ *     `*.gotmpl`), anywhere in the file,
+ *   - after `go run|get|install|doc|list|build|test|tool|vet|generate`, `module`, `require` or `=>`, in any file,
+ *   - with a package below the repository root (`github.com/pyck-ai/<repo>/<package>`), in a Markdown code fence or
+ *     inline code span.
+ * A URL link to a private repository is never exempt, in any file.
+ *
+ * `where` is `{ file, inCode, before, sub }`: the file name, whether a Markdown match is in a fence or an inline
+ * code span, the text of the line before the match and the path after `github.com/pyck-ai/<repo>` ("" or "/a/b").
+ */
+export function isGoModulePath({ file, inCode, before, sub }) {
+  if (/(?:[a-z][a-z0-9+.-]*:\/\/|@)$/i.test(before)) return false;
+  if (GITHUB_SECTIONS.has(sub.split("/")[1] ?? "")) return false;
+  if (GO_FILES.test(file)) return true;
+  if (GO_COMMAND.test(before)) return true;
+  return /\.md$/i.test(file) && inCode && sub !== "";
+}
+
+/** The inline code spans of `line` as [start, end) index pairs; an unclosed backtick is no span. */
+function codeSpans(line) {
+  const out = [];
+  for (const m of line.matchAll(/(`+)(?:(?!\1)[^`]|`(?!`))*?\1(?!`)/g)) {
+    out.push([m.index, m.index + m[0].length]);
+  }
+  return out;
+}
+
+/**
+ * The pyck-ai repositories that the text of one file names: [{ line, repo }], `repo` lowercase. A repository is
+ * named by a github.com, raw.githubusercontent.com or api.github.com URL, an ssh remote (`git@github.com:pyck-ai/<repo>`)
+ * or a bare `pyck-ai/<name>`; code fences and comments are read like prose, nothing is skipped. A Go module path is
+ * left out, see `isGoModulePath`. `file` picks the file type (Go file, Markdown) for that rule.
+ */
+export function repoRefs(text, file = "") {
+  const out = [];
+  const markdown = /\.md$/i.test(file);
+  let fence = null;
+  text.split(/\r?\n/).forEach((line, n) => {
+    let fenced = false;
+    if (markdown) {
+      const f = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (f) {
+        if (!fence) fence = f[1];
+        else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      } else fenced = Boolean(fence);
+    }
+    const spans = markdown && !fenced ? codeSpans(line) : [];
+    const seen = new Set();
+    const add = (index, raw, sub, goPath) => {
+      const repo = raw
+        .replace(/\.git$/i, "")
+        .replace(/\.+$/, "")
+        .toLowerCase();
+      if (!repo || seen.has(index)) return;
+      seen.add(index);
+      if (goPath) {
+        const inCode = fenced || spans.some(([s, e]) => index >= s && index < e);
+        if (isGoModulePath({ file, inCode, before: line.slice(0, index), sub })) return;
+      }
+      out.push({ line: n + 1, repo });
+    };
+    for (const m of line.matchAll(REPO_URL)) {
+      const goPath = /^github\.com\//i.test(m[0]);
+      const sub = goPath
+        ? (/^(?:\/[A-Za-z0-9._~-]+)*/.exec(line.slice(m.index + m[0].length))?.[0] ?? "")
+        : "";
+      add(m.index, m[1], sub, goPath);
+    }
+    for (const m of line.matchAll(BARE_REPO)) add(m.index, m[1], "", false);
+  });
+  return out;
+}
+
+/**
+ * Whether pyck-ai/`repo` is public: "public", "private" or "unknown". The GitHub API tells (`private` of the repository);
+ * with `token` first with it, and without it when the token is refused (401). A 404 means private or absent: both are
+ * "private" here. Any other answer, or no answer, is "unknown". `fetch` is injectable; there is no retry.
+ */
+export async function repoVisibility(repo, { token = "", fetch = globalThis.fetch } = {}) {
+  const ask = async (withToken) => {
+    const headers = { Accept: "application/vnd.github+json", "User-Agent": "pyck-ai-public-check" };
+    if (withToken) headers.Authorization = `Bearer ${token}`;
+    return fetch(`https://api.github.com/repos/pyck-ai/${encodeURIComponent(repo)}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+  };
+  try {
+    let res = await ask(Boolean(token));
+    if (res.status === 401 && token) res = await ask(false);
+    if (res.status === 404) return "private";
+    if (res.status !== 200) return "unknown";
+    const body = await res.json();
+    return body.private === false ? "public" : "private";
+  } catch {
+    return "unknown";
+  }
+}
+
+// ------------------------------------------------------------------- the scan
+
+/**
+ * Every rule on the tree at `cwd`. Returns `{ files, checks }`: `files` is the number of text files read, `checks` is
+ * [{ name, ok, bad, findings }] with `findings` [{ file, line, rule, message }] sorted by file and line (`file`
+ * relative to `cwd`, "/" separated). The checks are `public-repo` (pages, markers, links, repository names),
+ * `privacy` (hosts, addresses and environment names, in every text file) and, when the docs folder exists,
+ * `docs-files` (files that docs-strip would delete).
+ *
+ * `docsRoot` is the docs folder (absolute), `exclude` path prefixes that are not read, `known` the repositories
+ * known to be public (lowercase names), `self` the "owner/name" of the repository checked (public by definition),
+ * `allow` and `deny` the results of parsePrivacyAllow and parsePrivacyDeny. `fetch` is injectable.
+ */
+export async function scanRepository({
+  cwd,
+  docsRoot,
+  exclude = [],
+  known = [],
+  self = "",
+  token = "",
+  fetch = globalThis.fetch,
+  allow,
+  deny = [],
+}) {
+  const pages = [];
+  const names = textFiles(cwd, exclude);
+  const cache = new Map();
+  const info = (abs) => {
+    if (!cache.has(abs)) {
+      const md = readFileSync(abs, "utf8");
+      cache.set(abs, { md, flags: pageFlags(md), blocks: internalBlocks(md) });
+    }
+    return cache.get(abs);
+  };
+  const inDocs = (abs) => isBelow(docsRoot, abs);
+  // Below the docs root a page is public only with `public: true`; elsewhere only an explicit `public: false` or
+  // `draft: true` makes a file internal (a README has no front matter and is no internal page for that).
+  const internalWhy = (abs) => {
+    const { flags } = info(abs);
+    if (flags.draft) return { line: flags.lines.draft, why: "draft page" };
+    if (flags.lines.public && !flags.public) {
+      return { line: flags.lines.public, why: "`public: false` page" };
+    }
+    if (inDocs(abs) && !flags.public) {
+      return { line: flags.lines.public, why: "page without `public: true`" };
+    }
+    return null;
+  };
+
+  const repoFindings = [];
+  const privacy = [];
+  const refs = new Map();
+  for (const name of names) {
+    const abs = join(cwd, name);
+    const text = readFileSync(abs, "utf8");
+    if (name.endsWith(".md")) {
+      const { md, flags, blocks } = info(abs);
+      pages.push(name);
+      const bad = internalWhy(abs);
+      if (bad) {
+        repoFindings.push({
+          file: name,
+          line: bad.line || 1,
+          rule: "page-flag",
+          message: `${bad.why} in a public repository (a public repository holds only pages with "public: true" that are no draft: write "public: true", or remove the page)`,
+        });
+      }
+      for (const e of [...flags.errors, ...blocks.errors]) {
+        repoFindings.push({ file: name, line: e.line, rule: "page-flag", message: e.message });
+      }
+      for (const line of blocks.markers) {
+        repoFindings.push({
+          file: name,
+          line,
+          rule: "internal-marker",
+          message:
+            "internal marker in a public repository (the strip removes internal blocks; run docs-strip before this check, or remove the block)",
+        });
+      }
+      for (const { line, target } of relativeLinks(md)) {
+        let path = target;
+        try {
+          path = decodeURIComponent(target);
+        } catch {
+          // keep the target as written
+        }
+        const to = resolve(dirname(abs), path);
+        if (!to.endsWith(".md") || !isBelow(cwd, to)) continue;
+        if (!statSync(to, { throwIfNoEntry: false })?.isFile()) continue;
+        const linked = internalWhy(to);
+        if (linked) {
+          repoFindings.push({
+            file: name,
+            line,
+            rule: "internal-link",
+            message: `link to ${target}, a ${linked.why} (a public repository holds no internal page, nor a reference to one: write plain text)`,
+          });
+        }
+      }
+    }
+    for (const { line, repo } of repoRefs(text, name)) {
+      if (!refs.has(repo)) refs.set(repo, []);
+      refs.get(repo).push({ name, line });
+    }
+    for (const h of privacyHits(text, allow, deny)) {
+      privacy.push({ file: name, line: h.line, rule: "privacy", message: `${h.match} (${h.why})` });
+    }
+  }
+
+  const selfName = self.toLowerCase();
+  const selfRepo = selfName.startsWith("pyck-ai/") ? selfName.slice("pyck-ai/".length) : "";
+  for (const [repo, where] of [...refs].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (repo === selfRepo || known.includes(repo)) continue;
+    const state = await repoVisibility(repo, { token, fetch });
+    if (state === "public") continue;
+    const unknown = state !== "private";
+    const message = unknown
+      ? `cannot tell whether pyck-ai/${repo} is public (no answer from the GitHub API; pass the known public repositories with --public-repos a,b,c or the public-repos input)`
+      : `pyck-ai/${repo} is not public (the GitHub API finds no public repository of that name; a public repository names no internal resource)`;
+    for (const { name, line } of where) {
+      repoFindings.push({
+        file: name,
+        line,
+        rule: unknown ? "repo-unknown" : "private-repo",
+        message,
+      });
+    }
+  }
+
+  const order = (a, b) =>
+    a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.rule < b.rule ? -1 : 1);
+  const checks = [
+    {
+      name: "public-repo",
+      findings: repoFindings.sort(order),
+      ok: `${pages.length} pages, no internal page, internal block or private repository named in ${names.length} files`,
+      bad: (n) =>
+        `${n} finding(s). A public repository holds only pages with "public: true" that are no draft, no <!-- internal --> block, no link to such a page and no reference to a pyck-ai repository that is not public (a Go module path excepted for now). Fix the line, or pass known public repositories with --public-repos a,b,c.`,
+    },
+    {
+      name: "privacy",
+      findings: privacy.sort(order),
+      ok: `${names.length} files of a public repository, no finding`,
+      bad: (n) =>
+        `${n} finding(s). A public repository names no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), or add a public host to privacy-allow.`,
+    },
+  ];
+  if (docsRoot && statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
+    const docsName = posix(relative(cwd, docsRoot));
+    const orphans = orphanFiles(docsRoot)
+      .map(({ rel, link }) => ({
+        file: posix(relative(cwd, join(docsRoot, rel))),
+        line: 1,
+        rule: "orphan-file",
+        message: link
+          ? "symlink below the docs root (docs-strip deletes it from the public copy: remove it)"
+          : "file that is not Markdown and that no public page links to (docs-strip deletes it from the public copy: link it from a public page, move it out of the docs folder, or delete it)",
+      }))
+      .filter((f) => !exclude.some((x) => underPrefix(f.file, x)));
+    checks.push({
+      name: "docs-files",
+      findings: orphans.sort(order),
+      ok: `every file below ${docsName}/ that is not Markdown is linked from a public page`,
+      bad: (n) =>
+        `${n} file(s) below ${docsName}/ that docs-strip would delete. A file that is not Markdown stays in the public copy only when a public page links to it.`,
+    });
+  }
+  return { files: names.length, checks };
+}

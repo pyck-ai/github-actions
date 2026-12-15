@@ -2,16 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { main, privacyHits, sourceRefHits } from "./check.mjs";
-
-test("docs.pyck.cloud is a public host, also inside a percent-escaped URL", () => {
-  const md =
-    "[Docs](https://img.shields.io/website?url=https%3A%2F%2Fdocs.pyck.cloud&label=docs)\n[site](https://docs.pyck.cloud)\n";
-  expect(privacyHits(md)).toEqual([]);
-  expect(privacyHits("see https%3A%2F%2Fdev.pyck.cloud\n").map((h) => h.match)).toEqual([
-    "dev.pyck.cloud",
-  ]);
-});
+import { main, sourceRefHits } from "./check.mjs";
 
 const matches = (text, file, root) => sourceRefHits(text, file, root).map((h) => [h.line, h.match]);
 
@@ -113,7 +104,7 @@ test("source-refs passes with a note in a folder that is no git work tree", asyn
     const out = [];
     const status = await main({
       argv: ["docs"],
-      env: { GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "pyck-ai/example" },
+      env: { GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "acme/example" },
       cwd: ws,
       lint: () => [],
       log: (l) => out.push(l),

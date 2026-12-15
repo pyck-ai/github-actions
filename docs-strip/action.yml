@@ -6,9 +6,9 @@ description: >-
   stay, deletes every other file that no remaining page links to and deletes
   the folders left empty. A malformed flag, the retired
   `access:` key or an unbalanced marker fails the run before anything is
-  changed. With `check-public-repo` it then runs docs-check's `public-repo`
-  check on the result. Plain Node, no dependencies. Runs locally as
-  `node docs-strip/strip.mjs <dir> [--docs-root docs]`.
+  changed. To check the result for a public repository, run the public-check
+  action on the same folder in the next step. Plain Node, no dependencies.
+  Runs locally as `node docs-strip/strip.mjs <dir> [--docs-root docs]`.
 inputs:
   path:
     description: >-
@@ -22,22 +22,6 @@ inputs:
       touched.
     required: false
     default: docs
-  check-public-repo:
-    description: >-
-      `true` runs docs-check's `public-repo` check on the stripped tree, for a
-      tree that a public mirror publishes: no page without `public: true`, no
-      internal marker, no link to such a page, no URL of a pyck-ai repository
-      that is not public, no private host or environment name. The step fails
-      when it finds one. The workflow needs no other docs-check step for it.
-    required: false
-    default: "false"
-  public-repos:
-    description: >-
-      Comma separated names of pyck-ai repositories known to be public, for
-      `check-public-repo` when the GitHub API is not reachable. The API call
-      uses `GITHUB_TOKEN` of the environment when it is set.
-    required: false
-    default: ""
 runs:
   using: node24
   main: strip.mjs

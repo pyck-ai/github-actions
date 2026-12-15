@@ -14,7 +14,7 @@
 // Nothing is changed before every page has been read: a malformed flag or marker fails the run with `file:line:`
 // messages (file relative to <dir>) and exit code 1. Exit 0 on success, 2 for a bad path or option.
 //
-// The rules (also imported by docs-check, which reports the same findings without changing anything):
+// The rules (also imported by docs-check and public-check, which report the same findings without changing anything):
 //   - `public: true` / `public: false` and `draft: true` / `draft: false` are one top-level front matter line each,
 //     written exactly so (lowercase, no quotes), at most once; any other form is an error. No `public` key: internal.
 //   - The `access:` key is retired and an error.
@@ -34,8 +34,8 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** A bad path or option: the run ends with exit code 2. */
-class UsageError extends Error {}
+/** A bad path or option: the run ends with exit code 2. Shared with docs-check and public-check. */
+export class UsageError extends Error {}
 
 // --------------------------------------------------------------------- flags
 
@@ -243,6 +243,26 @@ function referencedFiles(abs, md) {
   return out;
 }
 
+/**
+ * The files below `docsRoot` (absolute) that the public copy does not keep: [{ abs, rel, link }] for every file that
+ * is not Markdown and that no public page links to, and every symlink. A page is public when `isPublished` says so;
+ * what it links to is read as the public copy shows it, so a link inside an internal block does not count. The strip
+ * deletes these files; public-check reports them in a tree that was not stripped.
+ */
+export function orphanFiles(docsRoot) {
+  const referenced = new Set();
+  for (const { rel, link } of pageFiles(docsRoot)) {
+    if (link) continue;
+    const abs = join(docsRoot, rel);
+    const md = readFileSync(abs, "utf8");
+    if (!isPublished(pageFlags(md))) continue;
+    for (const f of referencedFiles(abs, removeInternalBlocks(md))) referenced.add(f);
+  }
+  return otherFiles(docsRoot)
+    .map(({ rel, link }) => ({ abs: join(docsRoot, rel), rel, link }))
+    .filter(({ abs, link }) => link || !referenced.has(abs));
+}
+
 /** Removes the folders below `dir` that hold nothing, bottom-up (a folder that held only empty folders goes too). */
 function removeEmptyFolders(dir) {
   let removed = 0;
@@ -267,7 +287,6 @@ function removeEmptyFolders(dir) {
 export function strip({ base, docsRoot }) {
   const errors = [];
   const plan = [];
-  const referenced = new Set();
   for (const { rel, link } of pageFiles(docsRoot)) {
     const abs = join(docsRoot, rel);
     const name = relative(base, abs).split(sep).join("/");
@@ -280,18 +299,9 @@ export function strip({ base, docsRoot }) {
     const found = internalBlocks(md);
     for (const e of [...flags.errors, ...found.errors]) errors.push({ name, ...e });
     if (!isPublished(flags)) plan.push({ abs, action: "delete" });
-    else {
-      // What a kept page links to, seen as the public copy shows it: a link inside an internal block does not count.
-      const shown = found.blocks.length ? removeInternalBlocks(md) : md;
-      for (const f of referencedFiles(abs, shown)) referenced.add(f);
-      plan.push({ abs, action: found.blocks.length ? "strip" : "keep", md });
-    }
+    else plan.push({ abs, action: found.blocks.length ? "strip" : "keep", md });
   }
-  // A file that is not Markdown stays only when a kept page links to it; a symlink never stays.
-  for (const { rel, link } of otherFiles(docsRoot)) {
-    const abs = join(docsRoot, rel);
-    if (link || !referenced.has(abs)) plan.push({ abs, action: "delete" });
-  }
+  for (const { abs } of orphanFiles(docsRoot)) plan.push({ abs, action: "delete" });
   if (errors.length) {
     errors.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.line - b.line));
     return { errors: errors.map((e) => `${e.name}:${e.line}: ${e.message}`) };
@@ -320,20 +330,14 @@ function parseArgs(argv, env, log, error) {
     return {
       dir: env.INPUT_PATH || ".",
       docsRoot: env["INPUT_DOCS-ROOT"] || "docs",
-      checkPublicRepo: env["INPUT_CHECK-PUBLIC-REPO"] === "true",
-      publicRepos: env["INPUT_PUBLIC-REPOS"] || "",
     };
   }
-  const opts = { dir: "", docsRoot: "docs", checkPublicRepo: false, publicRepos: "" };
+  const opts = { dir: "", docsRoot: "docs" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--docs-root") opts.docsRoot = argv[++i] ?? "";
-    else if (a === "--check-public-repo") opts.checkPublicRepo = true;
-    else if (a === "--public-repos") opts.publicRepos = argv[++i] ?? "";
     else if (a === "-h" || a === "--help") {
-      log(
-        "usage: node strip.mjs <dir> [--docs-root <dir>] [--check-public-repo [--public-repos a,b,c]]",
-      );
+      log("usage: node strip.mjs <dir> [--docs-root <dir>]");
       return { exit: 0 };
     } else if (a.startsWith("-")) {
       error(`docs-strip: unknown option ${a}`);
@@ -352,14 +356,12 @@ function parseArgs(argv, env, log, error) {
 
 // ---------------------------------------------------------------------- main
 
-/** `check` is injectable: it has docs-check's `main` signature and is imported only for --check-public-repo. */
 export async function main({
   argv = process.argv.slice(2),
   env = process.env,
   cwd = process.cwd(),
   log = console.log,
   error = console.error,
-  check,
 } = {}) {
   try {
     const opts = parseArgs(argv, env, log, error);
@@ -391,27 +393,7 @@ export async function main({
     log(
       `docs-strip: ${res.kept} pages kept (${res.stripped} with internal blocks removed), ${res.deleted} deleted, ${res.folders} empty folders removed in ${rel}`,
     );
-    if (!opts.checkPublicRepo) return 0;
-    // The stripped tree is what a public mirror publishes: run docs-check's public-repo check on it. It is loaded
-    // here only because docs-check imports this file for the flag and marker rules.
-    const runCheck = check ?? (await import("../docs-check/check.mjs")).main;
-    const status = await runCheck({
-      argv: [
-        "--only",
-        "public-repo",
-        "--docs-root",
-        opts.docsRoot,
-        ...(opts.publicRepos ? ["--public-repos", opts.publicRepos] : []),
-      ],
-      // The checked tree is not the repository the job runs in: no GITHUB_REPOSITORY, no action inputs.
-      env: { ...env, GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "" },
-      cwd: base,
-      log,
-      error,
-    });
-    if (status !== 0)
-      error("docs-strip: the stripped tree is not fit for a public repository (see above)");
-    return status;
+    return 0;
   } catch (err) {
     if (err instanceof UsageError) {
       error(`docs-strip: ${err.message}`);

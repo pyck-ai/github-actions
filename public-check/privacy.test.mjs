@@ -1,0 +1,34 @@
+import { expect, test } from "bun:test";
+import { parsePrivacyAllow, parsePrivacyDeny, privacyHits } from "./privacy.mjs";
+
+test("docs.pyck.cloud is a public host, also inside a percent-escaped URL", () => {
+  const md =
+    "[Docs](https://img.shields.io/website?url=https%3A%2F%2Fdocs.pyck.cloud&label=docs)\n[site](https://docs.pyck.cloud)\n";
+  expect(privacyHits(md)).toEqual([]);
+  expect(privacyHits("see https%3A%2F%2Fdev.pyck.cloud\n").map((h) => h.match)).toEqual([
+    "dev.pyck.cloud",
+  ]);
+});
+
+test("internal-only hosts and cluster names are hits, public hosts and region codes are not", () => {
+  const hits = (text) => privacyHits(text).map((h) => h.match);
+  expect(hits("call https://llm.pyck.dev/v1 and box.tail1234.ts.net\n")).toEqual([
+    "llm.pyck.dev",
+    "box.tail1234.ts.net",
+  ]);
+  expect(hits("cluster eu-prod and pyck-prod-sample, region eu-west-1\n")).toEqual([
+    "pyck-prod-sample",
+    "eu-prod",
+  ]);
+  expect(hits("docs.pyck.cloud and support@pyck.io\n")).toEqual([]);
+});
+
+test("the allow and deny lists extend the built-in rules", () => {
+  const allow = parsePrivacyAllow("extra.pyck.cloud\n# comment\nstaff@pyck.io\n");
+  expect(privacyHits("extra.pyck.cloud staff@pyck.io\n", allow)).toEqual([]);
+  const deny = parsePrivacyDeny("widget-secret\n/acme-\\d+/\n");
+  expect(privacyHits("a widget-secret and acme-42\n", allow, deny).map((h) => h.match)).toEqual([
+    "widget-secret",
+    "acme-42",
+  ]);
+});

@@ -1,22 +1,25 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { main } from "../docs-check/check.mjs";
-import { repoRefs, repoVisibility } from "../docs-check/public-repo.mjs";
+import { main } from "../public-check/check.mjs";
+import { repoVisibility, scanRepository } from "../public-check/public-repo.mjs";
 
-// The public-repo check: what a public repository may hold in its Markdown files. Each test builds a small
-// repository in a temp folder (not a git checkout, so every *.md below it is read) and injects `fetch`, so no
-// test touches the network. The GitHub API is faked: `repos` maps a repository name to "public", "private" or
-// "error" (the request fails).
+// public-check: what a public repository may hold, in every text file. Each test builds a small repository in a
+// temp folder (not a git checkout, so every file below it is read) and injects `fetch`, so no test touches the
+// network. The GitHub API is faked: `repos` maps a repository name to "public", "private" or "error" (the request
+// fails).
 
+const root = join(__dirname, "..");
+const script = join(root, "public-check", "check.mjs");
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
 function repo(files: Record<string, string>): string {
-  const ws = mkdtempSync(join(tmpdir(), "public-repo-tests-"));
+  const ws = mkdtempSync(join(tmpdir(), "public-check-tests-"));
   dirs.push(ws);
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(ws, name)), { recursive: true });
@@ -49,10 +52,9 @@ async function run(
   const out: string[] = [];
   const err: string[] = [];
   const status = await main({
-    argv: ["--only", "public-repo", ...argv],
+    argv: ["--public-repo", ...argv],
     env: { GITHUB_ACTIONS: "", ...env },
     cwd: ws,
-    // The mode is on by --only; fetch is the fake GitHub API.
     fetch: fakeFetch(repos) as unknown as typeof fetch,
     log: (l: string) => out.push(l),
     error: (l: string) => err.push(l),
@@ -60,12 +62,12 @@ async function run(
   return { status, out: out.join("\n"), err: err.join("\n") };
 }
 
-describe("public-repo check", () => {
+describe("public-check", () => {
   describe("pages below the docs root", () => {
     it("passes when every page says public: true and is no draft", async () => {
       const ws = repo({ "docs/a.md": `${PUB}# A\n`, "docs/sub/b.md": `${PUB}# B\n` });
       const res = await run(ws);
-      expect(res.out).toContain("docs-check public-repo: 2 files, no internal page");
+      expect(res.out).toContain("public-check public-repo: 2 pages, no internal page");
       expect(res.status).toBe(0);
     });
 
@@ -85,7 +87,7 @@ describe("public-repo check", () => {
         "docs/no.md:3: public-repo: `public: false` page in a public repository",
       );
       expect(res.out).toContain("docs/draft.md:3: public-repo: draft page in a public repository");
-      expect(res.err).toContain("docs-check public-repo: 4 finding(s)");
+      expect(res.err).toContain("public-check public-repo: 4 finding(s)");
       expect(res.status).toBe(1);
     });
 
@@ -99,7 +101,7 @@ describe("public-repo check", () => {
       expect(res.out).not.toContain("docs/internal/ok.md");
     });
 
-    it("reads the flag errors and the retired access key of the other files, not twice below docs", async () => {
+    it("reads the flag errors and the retired access key of the other files", async () => {
       const ws = repo({ "README.md": "---\naccess: public\n---\n# R\n" });
       const res = await run(ws);
       expect(res.out).toContain("README.md:2: public-repo: access: public (retired");
@@ -111,7 +113,7 @@ describe("public-repo check", () => {
       const ws = repo({ "README.md": "# Readme\n", "pkg/AGENTS.md": "# Agents\n" });
       const res = await run(ws);
       expect(res.status).toBe(0);
-      expect(res.out).toContain("2 files");
+      expect(res.out).toContain("2 pages");
     });
 
     it("fails on public: false and draft: true", async () => {
@@ -131,7 +133,7 @@ describe("public-repo check", () => {
       const ws = repo({ "README.md": "# R\n", "vendor/x/NOTES.md": "---\npublic: false\n---\n" });
       expect((await run(ws)).status).toBe(1);
       const res = await run(ws, ["--public-skip", "vendor/"]);
-      expect(res.out).toContain("1 files");
+      expect(res.out).toContain("1 pages");
       expect(res.status).toBe(0);
     });
   });
@@ -205,7 +207,7 @@ describe("public-repo check", () => {
     });
   });
 
-  describe("pyck-ai repositories", () => {
+  describe("pyck-ai repositories, in every text file", () => {
     const readme = (...urls: string[]) => repo({ "README.md": `# R\n${urls.join("\n")}\n` });
 
     it("passes a repository the GitHub API shows as public", async () => {
@@ -226,12 +228,41 @@ describe("public-repo check", () => {
       expect(res.status).toBe(1);
     });
 
-    it("also reads raw.githubusercontent.com and api.github.com URLs", () => {
-      expect(
-        repoRefs(
-          "https://raw.githubusercontent.com/pyck-ai/a/main/x https://api.github.com/repos/pyck-ai/b/pulls github.com/other/c",
-        ).map((r) => r.repo),
-      ).toEqual(["a", "b"]);
+    it("reads source files, workflows, configuration and comments, and a bare pyck-ai/<name> in prose", async () => {
+      const ws = repo({
+        "main.ts": "// ported from pyck-ai/secret-lib\nexport {};\n",
+        ".github/workflows/ci.yml":
+          "jobs:\n  x:\n    steps:\n      - uses: pyck-ai/secret-actions/x@main\n",
+        "Taskfile.yaml": "cmds:\n  - git clone git@github.com:pyck-ai/secret-tools.git\n",
+        "README.md": "# R\nMore in pyck-ai/secret-docs.\n",
+        "image.yaml": "image: ghcr.io/pyck-ai/an-image:1\n",
+      });
+      const res = await run(ws);
+      expect(res.out).toContain("main.ts:1: public-repo: pyck-ai/secret-lib is not public");
+      expect(res.out).toContain(
+        ".github/workflows/ci.yml:4: public-repo: pyck-ai/secret-actions is not public",
+      );
+      expect(res.out).toContain("Taskfile.yaml:2: public-repo: pyck-ai/secret-tools is not public");
+      expect(res.out).toContain("README.md:2: public-repo: pyck-ai/secret-docs is not public");
+      expect(res.out).not.toContain("an-image");
+      expect(res.status).toBe(1);
+    });
+
+    it("lets a Go module path pass, not a URL to the same repository", async () => {
+      const ws = repo({
+        "backend/go.mod": "module github.com/pyck-ai/mono/backend/x\n",
+        "backend/main.go": 'import "github.com/pyck-ai/mono/backend/workflowsdk"\n',
+        "backend/gen.go.tmpl":
+          "// Code generated by github.com/pyck-ai/mono/backend/gen. DO NOT EDIT.\n",
+        "README.md":
+          '# R\n```go\nimport "github.com/pyck-ai/mono/backend/workflowsdk"\n```\n\n```\ngo run github.com/pyck-ai/mono/backend/gen\n```\n\nModule: `github.com/pyck-ai/mono/hack/x`.\n',
+        "NOTES.md": "# N\nsee https://github.com/pyck-ai/mono/blob/main/a.go\n",
+      });
+      const res = await run(ws, [], { mono: "private" });
+      expect(res.out.split("\n").filter((l) => l.includes("public-repo:"))).toEqual([
+        "NOTES.md:2: public-repo: pyck-ai/mono is not public (the GitHub API finds no public repository of that name; a public repository names no internal resource)",
+      ]);
+      expect(res.status).toBe(1);
     });
 
     it("is an error naming --public-repos when the API cannot be reached", async () => {
@@ -248,10 +279,7 @@ describe("public-repo check", () => {
       const res = await run(
         ws,
         ["--public-repos", "pyck-ai/some-repo, other", "--repo", "pyck-ai/me"],
-        {
-          "some-repo": "error",
-          me: "error",
-        },
+        { "some-repo": "error", me: "error" },
       );
       expect(res.status).toBe(0);
     });
@@ -272,7 +300,7 @@ describe("public-repo check", () => {
         return new Response(JSON.stringify({ private: false }), { status: 200 });
       };
       const status = await main({
-        argv: ["--only", "public-repo"],
+        argv: ["--public-repo"],
         env: { GITHUB_ACTIONS: "", GITHUB_TOKEN: "t0ken" },
         cwd: ws,
         fetch: fetchStub as unknown as typeof fetch,
@@ -298,11 +326,12 @@ describe("public-repo check", () => {
     });
   });
 
-  describe("privacy in every file", () => {
-    it("reads a README and a page without public: true for private hosts and environment names", async () => {
+  describe("privacy in every text file", () => {
+    it("reads a README, a page without public: true and source files for private hosts and environment names", async () => {
       const ws = repo({
         "README.md": "# R\nThe host secret-thing.pyck.cloud and pyck-prod-sample.\n",
         "docs/a.md": `${PUB}# A\nSee boss@pyck.cloud.\n`,
+        "deploy/values.yaml": "host: llm.pyck.dev\ncluster: eu-prod\nnode: box.tail1.ts.net\n",
       });
       const res = await run(ws);
       expect(res.out).toContain("README.md:2: privacy: secret-thing.pyck.cloud (host under");
@@ -310,12 +339,17 @@ describe("public-repo check", () => {
       expect(res.out).toContain(
         "docs/a.md:5: privacy: boss@pyck.cloud (email address at pyck.cloud",
       );
+      expect(res.out).toContain("deploy/values.yaml:1: privacy: llm.pyck.dev (host under pyck.dev");
+      expect(res.out).toContain("deploy/values.yaml:2: privacy: eu-prod (cluster or region name");
+      expect(res.out).toContain(
+        "deploy/values.yaml:3: privacy: box.tail1.ts.net (host on a tailnet",
+      );
       expect(res.err).toContain(
-        "docs-check privacy: 3 finding(s). A public repository names no host",
+        "public-check privacy: 6 finding(s). A public repository names no host",
       );
     });
 
-    it("leaves an allowed host and the text of no other file alone, and takes the allow and deny files", async () => {
+    it("leaves an allowed host alone, and takes the allow and deny files", async () => {
       const ws = repo({
         "README.md": "# R\nOpen docs.pyck.cloud, extra.pyck.cloud and widget-secret.\n",
         "allow.txt": "extra.pyck.cloud\n",
@@ -327,6 +361,48 @@ describe("public-repo check", () => {
       expect(denied.out).toContain("README.md:2: privacy: widget-secret");
       expect(denied.status).toBe(1);
     });
+
+    it("does not read binary files or symlinks", async () => {
+      const ws = repo({ "README.md": "# R\n" });
+      writeFileSync(
+        join(ws, "blob.bin"),
+        Buffer.from([0, 1, 2, 0x65, 0x75, 0x2d, 0x70, 0x72, 0x6f, 0x64]),
+      );
+      symlinkSync(join(ws, "README.md"), join(ws, "link.txt"));
+      const res = await run(ws);
+      expect(res.status).toBe(0);
+      expect(res.out).toContain("in 1 files");
+    });
+  });
+
+  describe("files below the docs root that no public page links to", () => {
+    it("fails on an unreferenced Taskfile and a picture used only by an internal page or block", async () => {
+      const ws = repo({
+        "docs/a.md": `${PUB}![ok](img/ok.png)\n`,
+        "docs/b.md": "# internal\n\n![y](img/b.png)\n",
+        "docs/internal/adr/Taskfile.yaml": "tasks: {}\n",
+        "docs/img/ok.png": "png",
+        "docs/img/b.png": "png",
+        "outside/x.png": "png",
+      });
+      const res = await run(ws);
+      expect(res.out).toContain(
+        "docs/internal/adr/Taskfile.yaml:1: docs-files: file that is not Markdown and that no public page links to",
+      );
+      expect(res.out).toContain("docs/img/b.png:1: docs-files:");
+      expect(res.out).not.toContain("ok.png");
+      expect(res.out).not.toContain("outside");
+      expect(res.err).toContain(
+        "public-check docs-files: 2 file(s) below docs/ that docs-strip would delete",
+      );
+    });
+
+    it("passes when the docs folder is missing, and lets --public-skip drop a prefix", async () => {
+      const ws = repo({ "README.md": "# R\n", "docs/legacy/data.csv": "a,b\n" });
+      expect((await run(ws, ["--docs-root", "nope"])).out).not.toContain("docs-files");
+      const res = await run(ws, ["--public-skip", "docs/legacy"]);
+      expect(res.out).toContain("public-check docs-files: every file below docs/");
+    });
   });
 
   describe("when the mode is on", () => {
@@ -336,10 +412,9 @@ describe("public-repo check", () => {
       const out: string[] = [];
       const err: string[] = [];
       const status = await main({
-        argv: ["docs", ...argv],
+        argv,
         env: { GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "pyck-ai/example", ...env },
         cwd: ws,
-        lint: () => [],
         fetch: fakeFetch({}) as unknown as typeof fetch,
         log: (l: string) => out.push(l),
         error: (l: string) => err.push(l),
@@ -347,31 +422,21 @@ describe("public-repo check", () => {
       return { status, out: out.join("\n"), err: err.join("\n") };
     };
 
-    it("--public-repo adds the check to the full run and makes privacy read every file", async () => {
-      const ws = docs({ "README.md": "# Readme\nhost secret-thing.pyck.cloud\n" });
-      const res = await full(ws, ["--docs-root", "docs", "--public-repo"]);
-      expect(res.out).toContain("docs/a.md:1: public-repo: page without `public: true`");
-      expect(res.out).toContain("README.md:2: privacy: secret-thing.pyck.cloud");
-      expect(res.status).toBe(1);
-    });
-
     it("is off by default, and a private repository is not checked", async () => {
       const ws = docs();
-      const off = await full(ws, ["--docs-root", "docs"]);
-      expect(off.out).not.toContain("public-repo");
+      const off = await full(ws, []);
+      expect(off.out).toBe("public-check: not a public repository, nothing checked");
       expect(off.status).toBe(0);
       const input = await full(ws, [], {
         GITHUB_ACTIONS: "true",
-        INPUT_PATH: "docs",
-        "INPUT_DOCS-ROOT": "docs",
         "INPUT_REPO-VISIBILITY": "private",
       });
-      expect(input.out).not.toContain("public-repo");
+      expect(input.out).toContain("nothing checked");
     });
 
     it("takes the repo-visibility input, and the event payload when the input is empty", async () => {
       const ws = docs();
-      const inputs = { GITHUB_ACTIONS: "true", INPUT_PATH: "docs", "INPUT_DOCS-ROOT": "docs" };
+      const inputs = { GITHUB_ACTIONS: "true", INPUT_PATH: ".", "INPUT_DOCS-ROOT": "docs" };
       const byInput = await full(ws, [], { ...inputs, "INPUT_REPO-VISIBILITY": "public" });
       expect(byInput.out).toContain("docs/a.md:1: public-repo:");
       writeFileSync(
@@ -392,22 +457,94 @@ describe("public-repo check", () => {
         ...inputs,
         GITHUB_EVENT_PATH: join(ws, "event.json"),
       });
-      expect(notPublic.out).not.toContain("public-repo");
+      expect(notPublic.out).toContain("nothing checked");
+    });
+
+    it("checks a tree passed by path, and a mirror tree names no repository as itself", async () => {
+      const ws = repo({
+        "tree/README.md": "# R\nhttps://github.com/pyck-ai/example\n",
+      });
+      const res = await full(ws, ["tree", "--public-repo"]);
+      // The job runs in pyck-ai/example (GITHUB_REPOSITORY), but the tree is a copy: it does not count as public.
+      expect(res.out).toContain("README.md:2: public-repo: pyck-ai/example is not public");
+      const named = await full(ws, ["tree", "--public-repo", "--repo", "pyck-ai/example"]);
+      expect(named.status).toBe(0);
     });
 
     it("runs even when the docs folder does not exist", async () => {
       const ws = repo({ "README.md": "# R\n<!-- internal -->\nx\n<!-- /internal -->\n" });
       const res = await full(ws, [".", "--docs-root", "nope", "--public-repo"]);
       expect(res.out).toContain("README.md:2: public-repo: internal marker");
-      expect(res.out).toContain("docs-check visibility: no docs folder, nothing checked");
       expect(res.status).toBe(1);
     });
 
-    it("rejects an unknown --only value with exit 2", async () => {
+    it("exits 2 for a bad path, an unknown option and a missing allow file", async () => {
       const ws = docs();
-      const res = await full(ws, ["--only", "headings"]);
+      expect((await full(ws, ["nope", "--public-repo"])).err).toContain("not a directory: nope");
+      expect((await full(ws, ["--bogus"])).err).toContain("public-check: unknown option --bogus");
+      const res = await full(ws, ["--public-repo", "--privacy-allow", "nope.txt"]);
+      expect(res.err).toContain('privacy-allow file "nope.txt" is not a file');
       expect(res.status).toBe(2);
-      expect(res.err).toContain('--only takes "public-repo"');
     });
+  });
+
+  describe("--json", () => {
+    it("prints one machine-readable document and the same exit status", async () => {
+      const ws = repo({
+        "README.md": "# R\nhost secret.pyck.cloud\n",
+        "docs/a.md": "# internal\n",
+      });
+      const res = await run(ws, ["--json"]);
+      const doc = JSON.parse(res.out);
+      expect(res.status).toBe(1);
+      expect(doc).toMatchObject({ public: true, files: 2, findings: 2 });
+      expect(doc.checks.map((c: { name: string }) => c.name)).toEqual([
+        "public-repo",
+        "privacy",
+        "docs-files",
+      ]);
+      expect(doc.checks[0].findings[0]).toEqual({
+        file: "docs/a.md",
+        line: 1,
+        rule: "page-flag",
+        message: expect.stringContaining("page without `public: true`"),
+      });
+      expect(res.err).toBe("");
+    });
+
+    it("reports a clean tree and a repository that is not public the same way", async () => {
+      const ws = repo({ "README.md": "# R\n" });
+      const clean = JSON.parse((await run(ws, ["--json"])).out);
+      expect(clean).toMatchObject({ public: true, findings: 0 });
+      const off = JSON.parse((await run(ws, ["--json"], {}, { "INPUT_REPO-VISIBILITY": "" })).out);
+      expect(off.findings).toBe(0);
+    });
+  });
+
+  describe("scanRepository", () => {
+    it("is callable on any directory, with no output, for a central sweep", async () => {
+      const ws = repo({ "README.md": "# R\nhttps://github.com/pyck-ai/gone\n" });
+      const res = await scanRepository({
+        cwd: ws,
+        docsRoot: join(ws, "docs"),
+        fetch: fakeFetch({}) as unknown as typeof fetch,
+        allow: { hosts: new Set(), emails: new Set(), names: new Set() },
+      });
+      expect(res.files).toBe(1);
+      expect(res.checks.map((c) => [c.name, c.findings.length])).toEqual([
+        ["public-repo", 1],
+        ["privacy", 0],
+      ]);
+    });
+  });
+
+  it("runs as a script and exits 1 with findings, 0 when the repository is not public", () => {
+    const ws = repo({ "README.md": "# R\nhost secret.pyck.cloud\n" });
+    const env = { ...process.env, GITHUB_ACTIONS: "", GITHUB_EVENT_PATH: "" };
+    const bad = spawnSync("node", [script, ws, "--public-repo"], { encoding: "utf8", env });
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toContain("README.md:2: privacy: secret.pyck.cloud");
+    const off = spawnSync("node", [script, ws], { encoding: "utf8", env });
+    expect(off.status).toBe(0);
   });
 });

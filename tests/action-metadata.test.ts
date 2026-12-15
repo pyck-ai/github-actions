@@ -54,7 +54,7 @@ describe("action metadata", () => {
     expect(expressionsOutsideRuns(doc, [], [])).toEqual([]);
   });
 
-  it("docs-check is a node24 action with its ten inputs and the files it ships", () => {
+  it("docs-check is a node24 action with its six inputs and the files it ships", () => {
     const doc = parse(readFileSync(join(root, "docs-check", "action.yml"), "utf8")) as {
       inputs: Record<string, { default: string }>;
       runs: { using: string; main: string };
@@ -67,12 +67,7 @@ describe("action metadata", () => {
       "path",
       "privacy-allow",
       "privacy-deny",
-      "public-repos",
-      "public-skip",
-      "repo-visibility",
-      "token",
     ]);
-    expect(doc.inputs["repo-visibility"]?.default).toBe("");
     expect(doc.inputs["privacy-allow"]?.default).toBe("");
     expect(doc.inputs["privacy-deny"]?.default).toBe("");
     expect(doc.inputs["path"]?.default).toBe("docs");
@@ -89,13 +84,31 @@ describe("action metadata", () => {
       runs: { using: string; main: string };
     };
     expect(doc.runs).toEqual({ using: "node24", main: "strip.mjs" });
+    expect(Object.keys(doc.inputs).sort()).toEqual(["docs-root", "path"]);
+    expect(doc.inputs["path"]?.default).toBe(".");
+    expect(doc.inputs["docs-root"]?.default).toBe("docs");
+  });
+
+  it("public-check is a node24 action with its ten inputs, off unless the repository is public", () => {
+    const doc = parse(readFileSync(join(root, "public-check", "action.yml"), "utf8")) as {
+      inputs: Record<string, { default: string }>;
+      runs: { using: string; main: string };
+    };
+    expect(doc.runs).toEqual({ using: "node24", main: "check.mjs" });
     expect(Object.keys(doc.inputs).sort()).toEqual([
-      "check-public-repo",
       "docs-root",
+      "json",
       "path",
+      "privacy-allow",
+      "privacy-deny",
       "public-repos",
+      "public-skip",
+      "repo",
+      "repo-visibility",
+      "token",
     ]);
-    expect(doc.inputs["check-public-repo"]?.default).toBe("false");
+    expect(doc.inputs["repo-visibility"]?.default).toBe("");
+    expect(doc.inputs["json"]?.default).toBe("false");
     expect(doc.inputs["path"]?.default).toBe(".");
     expect(doc.inputs["docs-root"]?.default).toBe("docs");
   });

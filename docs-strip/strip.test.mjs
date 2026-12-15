@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { internalBlocks, main, pageFlags, removeInternalBlocks } from "./strip.mjs";
+import { internalBlocks, main, orphanFiles, pageFlags, removeInternalBlocks } from "./strip.mjs";
 
 const flags = (md) => {
   const { public: p, draft, errors } = pageFlags(md);
@@ -280,62 +280,31 @@ test("a bad path, a docs root outside the directory and an unknown option exit w
   }
 });
 
-test("--check-public-repo runs docs-check's public-repo check on the stripped tree", async () => {
+test("--check-public-repo is gone: the public-check action is the next step", async () => {
+  const ws = workspace({ "docs/a.md": PUBLIC });
+  try {
+    const res = await run(ws, [ws, "--check-public-repo"]);
+    expect(res.status).toBe(2);
+    expect(res.err[0]).toBe("docs-strip: unknown option --check-public-repo");
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("orphanFiles lists what the strip deletes from a tree that is not stripped, and deletes nothing", () => {
   const ws = workspace({
-    "docs/a.md": "---\npublic: true\n---\nkeep\n<!-- internal -->\nsecret\n<!-- /internal -->\n",
-    "docs/b.md": "# internal\n",
+    "docs/a.md": `${PUBLIC}\n![kept](img/kept.png)\n<!-- internal -->\n![x](img/inner.png)\n<!-- /internal -->\n`,
+    "docs/b.md": "# internal\n\n![y](img/b.png)\n",
+    "docs/img/kept.png": "png",
+    "docs/img/inner.png": "png",
+    "docs/img/b.png": "png",
+    "docs/Taskfile.yaml": "tasks: {}\n",
   });
   try {
-    const calls = [];
-    const check = async (opts) => {
-      calls.push(opts);
-      // At this point the tree is already stripped.
-      expect(existsSync(join(ws, "docs/b.md"))).toBe(false);
-      return 0;
-    };
-    const res = await run(ws, [ws, "--check-public-repo", "--public-repos", "a,b"], { check });
-    expect(res.status).toBe(0);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].argv).toEqual([
-      "--only",
-      "public-repo",
-      "--docs-root",
-      "docs",
-      "--public-repos",
-      "a,b",
-    ]);
-    expect(calls[0].cwd).toBe(ws);
-    expect(calls[0].env.GITHUB_REPOSITORY).toBe("");
-  } finally {
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
-
-test("--check-public-repo returns the check's status, and does not run when the strip fails", async () => {
-  const ws = workspace({ "docs/a.md": PUBLIC });
-  try {
-    const failing = await run(ws, [ws, "--check-public-repo"], { check: async () => 1 });
-    expect(failing.status).toBe(1);
-    expect(failing.err.join("\n")).toContain("not fit for a public repository");
-    let ran = false;
-    writeFileSync(join(ws, "docs/bad.md"), "---\npublic: yes\n---\n");
-    const broken = await run(ws, [ws, "--check-public-repo"], {
-      check: async () => ((ran = true), 0),
-    });
-    expect(broken.status).toBe(1);
-    expect(ran).toBe(false);
-  } finally {
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
-
-test("without --check-public-repo the check is not loaded", async () => {
-  const ws = workspace({ "docs/a.md": PUBLIC });
-  try {
-    let ran = false;
-    const res = await run(ws, [ws], { check: async () => ((ran = true), 0) });
-    expect(res.status).toBe(0);
-    expect(ran).toBe(false);
+    symlinkSync(join(ws, "docs/a.md"), join(ws, "docs/img/link.png"));
+    const orphans = orphanFiles(join(ws, "docs")).map((f) => f.rel);
+    expect(orphans.sort()).toEqual(["Taskfile.yaml", "img/b.png", "img/inner.png", "img/link.png"]);
+    expect(existsSync(join(ws, "docs/Taskfile.yaml"))).toBe(true);
   } finally {
     rmSync(ws, { recursive: true, force: true });
   }
