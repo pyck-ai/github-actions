@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// docs-check: seven checks on a docs folder.
+// docs-check: the checks on a docs folder.
 //
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript
 // action on the runner's bundled Node and locally as
@@ -16,6 +16,7 @@
 //                     `public` and `draft` are literal flags, at most once, `access:` is retired, internal block
 //                     markers are balanced, and a public page has no relative link to a page that is not public or is
 //                     a draft, except inside an internal block
+//   dashes            no em (U+2014) or en (U+2013) dash in prose; fenced and inline code is exempt
 //   privacy           no private host, address or environment name in a public page (see the README)
 //   source-refs       no comment in a tracked source file points into --docs-root (see the README)
 // The first four read the same files: the folder's *.md, skipping dot entries, symlinks and files named AGENTS.md or
@@ -198,6 +199,40 @@ function checkGuidelineLinks(dir, files) {
   return files.flatMap((file) =>
     guidelineHits(readFileSync(join(dir, file), "utf8")).map(
       (h) => `${file}:${h.line}: ${h.match}`,
+    ),
+  );
+}
+
+// -------------------------------------------------------------------- dashes
+
+const DASH = /[\u2013\u2014]/g;
+const DASH_NAME = { "\u2013": "en dash (U+2013)", "\u2014": "em dash (U+2014)" };
+
+/**
+ * The em and en dashes in the prose of one Markdown file: [{ line, name }]. Fenced code and inline code are exempt
+ * (they quote other text); everything else is read, link texts and front matter included.
+ */
+export function dashHits(md) {
+  const out = [];
+  let fence = null;
+  md.split(/\r?\n/).forEach((text, n) => {
+    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      return;
+    }
+    if (fence) return;
+    const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
+    for (const m of plain.matchAll(DASH)) out.push({ line: n + 1, name: DASH_NAME[m[0]] });
+  });
+  return out;
+}
+
+function checkDashes(dir, files) {
+  return files.flatMap((file) =>
+    dashHits(readFileSync(join(dir, file), "utf8")).map(
+      (h) => `${file}:${h.line}: ${h.name} (restructure the sentence, do not swap in a hyphen)`,
     ),
   );
 }
@@ -988,6 +1023,13 @@ async function run(argv, env, cwd, log, error, lint, fetch) {
       ...(await publicRepoChecks({ cwd, docsRoot, opts, env, fetch, privacyAllow, privacyDeny })),
     );
   }
+  checks.push({
+    name: "dashes",
+    found: checkDashes(dir, files),
+    ok: `no em or en dash in the prose of ${files.length} pages`,
+    bad: (n) =>
+      `${n} em or en dash(es) in prose. Restructure the sentence, do not swap in a hyphen. Code (fenced or inline) is exempt.`,
+  });
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
     checks.push({ name: "visibility", found: [], ok: "no docs folder, nothing checked" });
     if (!publicRepo) {

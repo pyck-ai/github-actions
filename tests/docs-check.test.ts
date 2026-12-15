@@ -244,6 +244,40 @@ describe("docs-check", () => {
     });
   });
 
+  describe("dashes", () => {
+    const pages = (files: Record<string, string>) =>
+      withFixture("empty", async (ws) => {
+        for (const [name, text] of Object.entries(files)) {
+          mkdirSync(join(ws, name, ".."), { recursive: true });
+          writeFileSync(join(ws, name), text);
+        }
+        return runMain(["docs"], ws, {}, () => []);
+      });
+
+    it("fails on an em or en dash in prose and names the fix, not in code", async () => {
+      const res = await pages({
+        "docs/a.md":
+          "# A page\n\nOne \u2014 two.\n\nThree \u2013 four `five \u2014 six`.\n\n```\nseven \u2014 eight\n```\n",
+      });
+      expect(res.stdout).toContain(
+        "a.md:3: em dash (U+2014) (restructure the sentence, do not swap in a hyphen)",
+      );
+      expect(res.stdout).toContain("a.md:5: en dash (U+2013) (restructure");
+      expect(res.stdout).not.toMatch(/a\.md:(7|8|9):/);
+      expect(res.stderr).toContain("docs-check dashes: 2 em or en dash(es) in prose");
+      expect(res.status).toBe(1);
+    });
+
+    it("passes on a page without dashes", async () => {
+      const res = await pages({
+        "docs/a.md": "# A page\n\nSee [b](b.md).\n",
+        "docs/b.md": "# B\n",
+      });
+      expect(res.stdout).toContain("docs-check dashes: no em or en dash in the prose of 2 pages");
+      expect(res.status).toBe(0);
+    });
+  });
+
   describe("visibility", () => {
     // The visibility fixtures hold a `docs/` folder: internal by default, public only with `public: true`.
     const visibility = (fixture: string, extra: string[] = [], path = "docs") =>
