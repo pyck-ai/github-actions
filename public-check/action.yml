@@ -4,7 +4,7 @@ description: >-
   file: no page without `public: true` below `docs-root`, no `public: false` or
   `draft: true` page anywhere, no internal block marker, no link to such a
   page, no reference to a pyck-ai repository that is not public (a URL, a git
-  remote or a bare `pyck-ai/<name>`; a Go module path is excepted for now), no
+  remote or a bare `pyck-ai/<name>`; a Go module path and an issue id are excepted), no
   host, address or environment name of ours that is not public, and no file
   below `docs-root` that is not Markdown and that no public page links to.
   Runs in any repository's CI (the mode is on when the event payload says the

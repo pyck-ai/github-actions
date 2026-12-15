@@ -8,7 +8,7 @@
 //   - no file has an `<!-- internal -->` marker (the strip removes the blocks before the copy is published),
 //   - no relative link names a page that is internal in that sense,
 //   - no text file names a pyck-ai repository that is not public (a URL, a git remote or a bare `pyck-ai/<name>`),
-//     except a Go module path, see `isGoModulePath`; checked through the GitHub API, where unknown counts as not
+//     except a Go module path (`isGoModulePath`) and an issue id (`isIssueReference`); checked through the GitHub API, where unknown counts as not
 //     public: an offline run names the --public-repos list to pass,
 //   - no text file names a host, address or environment of ours that is not public (privacy.mjs),
 //   - every file below the docs root that is not Markdown is linked from a public page (else docs-strip deletes it).
@@ -108,83 +108,78 @@ const GO_COMMAND =
   /(?:\bgo\s+(?:run|get|install|doc|list|build|test|tool|vet|generate)\s+(?:-\S+\s+)*|\b(?:module|require)\s+|=>\s*)$/;
 
 /**
- * TEMPORARY EXEMPTION, rule `go-module-path`. A Go module or import path (`github.com/pyck-ai/<repo>/<package>`)
- * names a private repository, but the Go tool needs it spelled so, and the public mirror still holds Go code that
- * imports private modules of the monorepo under that name. Until it does not, those paths are no finding. The plan
- * is `replace` directives in go.mod that are filtered on the public mirror; when that lands, delete this function
- * and its one call in `repoRefs`, and a Go module path fails like any other reference to a private repository.
+ * TEMPORARY EXEMPTION A (owner-approved), rule `go-module-path`. A Go module or import path
+ * (`github.com/pyck-ai/<repo>/<package>`) names a private repository, but the Go tool needs it spelled so, and the
+ * public mirror still holds Go code that imports private modules of the monorepo under that name, and generated
+ * files (`.bruno`, `.postman`, `.graphql`, `.golangci.toml`, `gqlgen.yml`, `.proto` comments) that carry it in a
+ * banner. Until they do not, those paths are no finding. The plan is `replace` directives in go.mod plus a filter
+ * on the public mirror; when that lands, delete this function and its one call in `repoRefs`, and a Go module path
+ * fails like any other reference to a private repository.
  *
- * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `git@`), is no GitHub section
- * (`/issues/3`), and serves as a Go path by where it stands:
- *   - in a Go file (`*.go`, go.mod, go.sum, go.work, go.work.sum) or a Go code-generation template (`*.tmpl`,
- *     `*.gotmpl`), anywhere in the file,
- *   - after `go run|get|install|doc|list|build|test|tool|vet|generate`, `module`, `require` or `=>`, in any file,
- *   - with a package below the repository root (`github.com/pyck-ai/<repo>/<package>`), in a Markdown code fence or
- *     inline code span.
- * A URL link to a private repository is never exempt, in any file.
+ * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `git@`) and is no GitHub section
+ * (`/blob/...`, `/pull/3`), and then in any file type when
+ *   - a package stands below the repository root (`github.com/pyck-ai/<repo>/<package>`), or
+ *   - the file is a Go file (`*.go`, go.mod, go.sum, go.work, go.work.sum) or a Go code-generation template
+ *     (`*.tmpl`, `*.gotmpl`), the path may then be the repository root, or
+ *   - `go run|get|install|doc|list|build|test|tool|vet|generate`, `module`, `require` or `=>` stands before it.
+ * A URL (with a scheme) to a private repository is never exempt; a bare `pyck-ai/<repo>` is no module path.
  *
- * `where` is `{ file, inCode, before, sub }`: the file name, whether a Markdown match is in a fence or an inline
- * code span, the text of the line before the match and the path after `github.com/pyck-ai/<repo>` ("" or "/a/b").
+ * `where` is `{ file, before, sub }`: the file name, the text of the line before the match and the path after
+ * `github.com/pyck-ai/<repo>` ("" or "/a/b").
  */
-export function isGoModulePath({ file, inCode, before, sub }) {
+export function isGoModulePath({ file, before, sub }) {
   if (/(?:[a-z][a-z0-9+.-]*:\/\/|@)$/i.test(before)) return false;
   if (GITHUB_SECTIONS.has(sub.split("/")[1] ?? "")) return false;
-  if (GO_FILES.test(file)) return true;
-  if (GO_COMMAND.test(before)) return true;
-  return /\.md$/i.test(file) && inCode && sub !== "";
+  return sub !== "" || GO_FILES.test(file) || GO_COMMAND.test(before);
 }
 
-/** The inline code spans of `line` as [start, end) index pairs; an unclosed backtick is no span. */
-function codeSpans(line) {
-  const out = [];
-  for (const m of line.matchAll(/(`+)(?:(?!\1)[^`]|`(?!`))*?\1(?!`)/g)) {
-    out.push([m.index, m.index + m[0].length]);
-  }
-  return out;
+/**
+ * EXEMPTION C (owner-approved), rule `issue-reference`: an issue id is no secret. `pyck-ai/<repo>#123`
+ * and `github.com/pyck-ai/<repo>/issues/123` (with or without a scheme) are no finding. Nothing else is: `/pull/123`,
+ * a longer path or a bare `pyck-ai/<repo>` still fail. A bare name is judged by `after`, the text after it on the
+ * line; a web URL by `sub`, its path after `github.com/pyck-ai/<repo>` (a trailing "." is the end of a sentence).
+ */
+export function isIssueReference({ after = "", sub = "" }) {
+  return sub === "" ? /^#\d+(?![\w-])/.test(after) : /^\/issues\/\d+\.*$/.test(sub);
 }
 
 /**
  * The pyck-ai repositories that the text of one file names: [{ line, repo }], `repo` lowercase. A repository is
  * named by a github.com, raw.githubusercontent.com or api.github.com URL, an ssh remote (`git@github.com:pyck-ai/<repo>`)
- * or a bare `pyck-ai/<name>`; code fences and comments are read like prose, nothing is skipped. A Go module path is
- * left out, see `isGoModulePath`. `file` picks the file type (Go file, Markdown) for that rule.
+ * or a bare `pyck-ai/<name>`; code fences and comments are read like prose, nothing is skipped. A Go module path
+ * (`isGoModulePath`) and an issue reference (`isIssueReference`) are left out. `file` picks the file type (Go file)
+ * for the first.
  */
 export function repoRefs(text, file = "") {
   const out = [];
-  const markdown = /\.md$/i.test(file);
-  let fence = null;
   text.split(/\r?\n/).forEach((line, n) => {
-    let fenced = false;
-    if (markdown) {
-      const f = line.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (f) {
-        if (!fence) fence = f[1];
-        else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      } else fenced = Boolean(fence);
-    }
-    const spans = markdown && !fenced ? codeSpans(line) : [];
     const seen = new Set();
-    const add = (index, raw, sub, goPath) => {
+    const add = (index, raw, exempt) => {
       const repo = raw
         .replace(/\.git$/i, "")
         .replace(/\.+$/, "")
         .toLowerCase();
       if (!repo || seen.has(index)) return;
       seen.add(index);
-      if (goPath) {
-        const inCode = fenced || spans.some(([s, e]) => index >= s && index < e);
-        if (isGoModulePath({ file, inCode, before: line.slice(0, index), sub })) return;
-      }
+      if (exempt) return;
       out.push({ line: n + 1, repo });
     };
     for (const m of line.matchAll(REPO_URL)) {
-      const goPath = /^github\.com\//i.test(m[0]);
-      const sub = goPath
+      // Only a github.com web URL (not an ssh remote, a raw or an API URL) is a module path or an issue link.
+      const web = /^github\.com\//i.test(m[0]);
+      const sub = web
         ? (/^(?:\/[A-Za-z0-9._~-]+)*/.exec(line.slice(m.index + m[0].length))?.[0] ?? "")
         : "";
-      add(m.index, m[1], sub, goPath);
+      const before = line.slice(0, m.index);
+      add(
+        m.index,
+        m[1],
+        web && (isIssueReference({ sub }) || isGoModulePath({ file, before, sub })),
+      );
     }
-    for (const m of line.matchAll(BARE_REPO)) add(m.index, m[1], "", false);
+    for (const m of line.matchAll(BARE_REPO)) {
+      add(m.index, m[1], isIssueReference({ after: line.slice(m.index + m[0].length) }));
+    }
   });
   return out;
 }
@@ -352,7 +347,7 @@ export async function scanRepository({
       findings: repoFindings.sort(order),
       ok: `${pages.length} pages, no internal page, internal block or private repository named in ${names.length} files`,
       bad: (n) =>
-        `${n} finding(s). A public repository holds only pages with "public: true" that are no draft, no <!-- internal --> block, no link to such a page and no reference to a pyck-ai repository that is not public (a Go module path excepted for now). Fix the line, or pass known public repositories with --public-repos a,b,c.`,
+        `${n} finding(s). A public repository holds only pages with "public: true" that are no draft, no <!-- internal --> block, no link to such a page and no reference to a pyck-ai repository that is not public (a Go module path, for now, and an issue id excepted). Fix the line, or pass known public repositories with --public-repos a,b,c.`,
     },
     {
       name: "privacy",

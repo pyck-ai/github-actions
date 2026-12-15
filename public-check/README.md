@@ -83,7 +83,7 @@ It reads every text file of the tree: in a git work tree the files `git add -A` 
 - **Other Markdown files.** A `README.md`, `AGENTS.md` or any Markdown file outside `docs-root` has no front matter to ask for. It is a finding only when it says `public: false` or `draft: true`, or has a malformed flag.
 - **Internal blocks.** Any marker of an internal block, in any Markdown file, is a finding. The stripper removes the blocks before a copy is published, so a repository that still holds one is not ready to be public. Markers inside a code fence are text. A malformed marker is a finding too.
 - **Links to internal pages.** A relative link from a Markdown file to a Markdown file that is a finding by the rules above is a finding. A link inside an internal block is no cover here: the block is itself a finding.
-- **References to private repositories, in every text file.** A pyck-ai repository is referenced by a URL (`github.com/pyck-ai/<repo>` over https or ssh, `raw.githubusercontent.com/pyck-ai/<repo>`, `api.github.com/repos/pyck-ai/<repo>`), by a git remote (`git@github.com:pyck-ai/<repo>.git`), or bare as `pyck-ai/<repo>` in prose, a comment, a `uses:` line or a configuration value. Code fences and comments are read like prose. `ghcr.io/pyck-ai/<image>` (an image) and `@pyck-ai/<package>` (an npm scope) are not references. A reference is a finding unless the repository is public. The repository itself (`GITHUB_REPOSITORY` or `--repo`) and the names in `public-repos` count as public without asking. Every other repository is asked once of `https://api.github.com/repos/pyck-ai/<repo>`, with the token and without it when the token is refused with 401. `private: false` is public; `private: true` and 404 (private or absent) are not. **Any other result, or no answer, is a finding that names `public-repos`**: the check denies when it is unsure and never retries. Go module paths are the one exception, see below.
+- **References to private repositories, in every text file.** A pyck-ai repository is referenced by a URL (`github.com/pyck-ai/<repo>` over https or ssh, `raw.githubusercontent.com/pyck-ai/<repo>`, `api.github.com/repos/pyck-ai/<repo>`), by a git remote (`git@github.com:pyck-ai/<repo>.git`), or bare as `pyck-ai/<repo>` in prose, a comment, a `uses:` line or a configuration value. Code fences and comments are read like prose. `ghcr.io/pyck-ai/<image>` (an image) and `@pyck-ai/<package>` (an npm scope) are not references. A reference is a finding unless the repository is public. The repository itself (`GITHUB_REPOSITORY` or `--repo`) and the names in `public-repos` count as public without asking. Every other repository is asked once of `https://api.github.com/repos/pyck-ai/<repo>`, with the token and without it when the token is refused with 401. `private: false` is public; `private: true` and 404 (private or absent) are not. **Any other result, or no answer, is a finding that names `public-repos`**: the check denies when it is unsure and never retries. Two owner-approved exceptions, both named in the code and listed below: Go module paths and issue ids.
 
 **`privacy`** reads every text file for private names; the allow and deny lists apply as usual.
 
@@ -94,17 +94,25 @@ It reads every text file of the tree: in a git work tree the files `git add -A` 
 
 **`docs-files`** (only when `docs-root` exists). Every file below `docs-root` that is not Markdown must be linked from a page with `public: true` (a relative link or image, read as the public copy shows the page: a link inside an internal block does not count). Else [docs-strip](../docs-strip/README.md) deletes it from the public copy, and the check says so: link it from a public page, move it out of the docs folder, or delete it. A symlink there is a finding too. It is the same rule the strip applies (`orphanFiles` in `docs-strip/strip.mjs`), so a tree that passes here is a tree the strip leaves alone.
 
-## The Go module path exception
+## The two exceptions
 
-A Go module or import path such as `github.com/pyck-ai/<repo>/<package>` names a private repository, but the Go tool needs it spelled so, and the public mirror still holds Go code that imports modules of the private monorepo under that name. Until the mirror does not, these paths are no finding.
+Both are owner decisions, and both are narrow. The check does not count exempt references: they are no finding, so neither the text output nor `--json` lists them.
 
-The exception is one function, `isGoModulePath` in `public-check/public-repo.mjs`, called from one place. **It is temporary.** The plan is `replace` directives in `go.mod` that are filtered on the public mirror; when that lands, delete the function and its call, and a Go module path fails like any other reference. It is narrow on purpose. A path is exempt only when it is not a URL (no scheme, no `git@`), is no GitHub section (`/issues/3`, `/blob/...`) and serves as a Go path by where it stands:
+### A: Go module paths (temporary)
 
-- in a Go file (`*.go`, `go.mod`, `go.sum`, `go.work`, `go.work.sum`) or a Go code-generation template (`*.tmpl`, `*.gotmpl`), anywhere in the file, comments and generated-code banners included;
-- after `go run`, `go get`, `go install`, `go doc`, `go list`, `go build`, `go test`, `go tool`, `go vet`, `go generate`, `module`, `require` or `=>`, in any file;
-- in a Markdown code fence or inline code span, with a package below the repository root.
+A Go module or import path such as `github.com/pyck-ai/<repo>/<package>` names a private repository, but the Go tool needs it spelled so, and the public mirror still holds Go code that imports modules of the private monorepo under that name. The same path stands in the banners of generated files (`.bruno` YAML, `.postman` JSON, `.graphql`, `.golangci.toml`, `gqlgen.yml`, `.proto` comments). Until the mirror does not, these paths are no finding.
 
-A URL link to a private repository is never exempt, in any file, not even in a Go file or a code fence. A bare `pyck-ai/<repo>` is not a Go module path.
+The exception is one function, `isGoModulePath` in `public-check/public-repo.mjs`, called from one place. **It is temporary.** It ends with the work on `replace` directives in `go.mod` plus a filter on the public mirror; when that lands, delete the function and its call, and a Go module path fails like any other reference. A path is exempt only when it is not a URL (no scheme such as `https://`, no `git@`), is no GitHub section (`/pull/3`, `/blob/...`) and one of these holds, in a file of any type:
+
+- a package stands below the repository root: `github.com/pyck-ai/<repo>/<package>`;
+- the file is a Go file (`*.go`, `go.mod`, `go.sum`, `go.work`, `go.work.sum`) or a Go code-generation template (`*.tmpl`, `*.gotmpl`), where the repository root itself is exempt too;
+- `go run`, `go get`, `go install`, `go doc`, `go list`, `go build`, `go test`, `go tool`, `go vet`, `go generate`, `module`, `require` or `=>` stands before it.
+
+A URL with a scheme to a private repository (`https://github.com/pyck-ai/<repo>/blob/...`) is never exempt, in any file. A bare `pyck-ai/<repo>` (no `github.com/`) is not a Go module path and fails.
+
+### C: issue ids
+
+An issue number tells nothing about the repository, so `pyck-ai/<repo>#123` and `github.com/pyck-ai/<repo>/issues/123` (with or without `https://`) are no finding, in any file. The function is `isIssueReference`. Pull requests are not covered: `.../pull/123` fails, as does any other path below the repository.
 
 ## Output
 
