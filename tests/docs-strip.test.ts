@@ -34,14 +34,14 @@ describe("docs-strip", () => {
     expect(removeInternalBlocks(md)).toBe("a\nc\n");
   });
 
-  it("strips a tree in place and reports it", () => {
+  it("strips a tree in place and reports it", async () => {
     const ws = workspace({
       "docs/a.md": "---\npublic: true\n---\nkeep\n<!-- internal -->\nsecret\n<!-- /internal -->\n",
       "docs/b.md": "# internal\n",
       "docs/sub/c.md": "---\npublic: true\ndraft: true\n---\n",
     });
     const out: string[] = [];
-    const status = main({ argv: [ws], env: {}, cwd: ws, log: (l: string) => out.push(l) });
+    const status = await main({ argv: [ws], env: {}, cwd: ws, log: (l: string) => out.push(l) });
     expect(status).toBe(0);
     expect(out[0]).toContain("1 pages kept (1 with internal blocks removed), 2 deleted, 1 empty");
     expect(readFileSync(join(ws, "docs/a.md"), "utf8")).toBe("---\npublic: true\n---\nkeep\n");

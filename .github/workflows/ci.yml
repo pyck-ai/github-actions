@@ -49,7 +49,7 @@ jobs:
       - name: Run the checks
         run: task check
 
-  # All three run the shared actions of this repo (`task zizmor`,
+  # The next three run the shared actions of this repo (`task zizmor`,
   # `task ghalint`, `task gitleaks`), which install the pinned tool binary and
   # then run the task. They are separate jobs, not steps of `ci`, so a finding
   # is attributed to its own check.
@@ -98,12 +98,35 @@ jobs:
       - name: Scan history for secrets
         uses: ./gitleaks
 
+  # This repository is public: docs-check runs its `public-repo` check (the
+  # visibility comes from the event payload), so a Markdown file here can never
+  # hold an internal page, an internal block or a link to a private repository.
+  docs:
+    permissions:
+      contents: read
+    runs-on: [pyck-ai, firecracker, light]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the docs and the Markdown of a public repository
+        uses: ./docs-check
+        with:
+          repo-visibility: ${{ github.event.repository.visibility }}
+          # The test fixtures hold bad examples on purpose.
+          public-skip: tests/fixtures
+          privacy-allow: .github/privacy-allow.txt
+          token: ${{ github.token }}
+
   # Aggregate check for branch protection: the one required status, named
   # `ci-success` after its group. It fails if any job it needs failed or was
   # cancelled; a skipped job passes. The logic is this repo's own ./gate action.
   ci-success:
     if: always()
-    needs: [ci, zizmor, ghalint, gitleaks]
+    needs: [ci, zizmor, ghalint, gitleaks, docs]
     # The only content it reads is the ./gate action itself, which the local
     # `uses:` path needs a checkout for.
     permissions:

@@ -38,6 +38,7 @@ import {
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { internalBlocks, pageFlags } from "../docs-strip/strip.mjs";
+import { checkPublicRepo } from "./public-repo.mjs";
 
 const MARKDOWNLINT_VERSION = "0.23.1";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -776,6 +777,11 @@ function parseArgs(argv, env, log, error) {
       docsRoot: env["INPUT_DOCS-ROOT"] || "docs",
       privacyAllow: env["INPUT_PRIVACY-ALLOW"] || "",
       privacyDeny: env["INPUT_PRIVACY-DENY"] || "",
+      repoVisibility: env["INPUT_REPO-VISIBILITY"] || "",
+      publicRepos: env["INPUT_PUBLIC-REPOS"] || "",
+      publicSkip: env["INPUT_PUBLIC-SKIP"] || "",
+      publicRepo: false,
+      only: "",
     };
   }
   const opts = {
@@ -786,6 +792,11 @@ function parseArgs(argv, env, log, error) {
     docsRoot: "docs",
     privacyAllow: "",
     privacyDeny: "",
+    repoVisibility: "",
+    publicRepos: "",
+    publicSkip: "",
+    publicRepo: false,
+    only: "",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -795,9 +806,13 @@ function parseArgs(argv, env, log, error) {
     else if (a === "--docs-root") opts.docsRoot = argv[++i] ?? "";
     else if (a === "--privacy-allow") opts.privacyAllow = argv[++i] ?? "";
     else if (a === "--privacy-deny") opts.privacyDeny = argv[++i] ?? "";
+    else if (a === "--public-repo") opts.publicRepo = true;
+    else if (a === "--public-repos") opts.publicRepos = argv[++i] ?? "";
+    else if (a === "--public-skip") opts.publicSkip = argv[++i] ?? "";
+    else if (a === "--only") opts.only = argv[++i] ?? "";
     else if (a === "-h" || a === "--help") {
       log(
-        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>] [--docs-root <dir>] [--privacy-allow <file>] [--privacy-deny <file>]",
+        "usage: node check.mjs [path] [--extra-words <file>] [--markdownlint-config <file>] [--repo <owner/name>] [--docs-root <dir>] [--privacy-allow <file>] [--privacy-deny <file>] [--public-repo] [--public-repos a,b,c] [--public-skip <path>,...] [--only public-repo]",
       );
       return { exit: 0 };
     } else if (a.startsWith("-")) {
@@ -810,7 +825,7 @@ function parseArgs(argv, env, log, error) {
 
 // ---------------------------------------------------------------------- main
 
-/** `lint` is injectable so tests need not start a process; it has defaultLint's signature. */
+/** `lint` and `fetch` are injectable so tests need no process and no network; `lint` has defaultLint's signature. */
 export async function main({
   argv = process.argv.slice(2),
   env = process.env,
@@ -818,9 +833,10 @@ export async function main({
   log = console.log,
   error = console.error,
   lint = defaultLint,
+  fetch = globalThis.fetch,
 } = {}) {
   try {
-    return run(argv, env, cwd, log, error, lint);
+    return await run(argv, env, cwd, log, error, lint, fetch);
   } catch (err) {
     if (err instanceof UsageError) {
       error(`docs-check: ${err.message}`);
@@ -839,9 +855,99 @@ function inputFile(cwd, name, what) {
   return file;
 }
 
-function run(argv, env, cwd, log, error, lint) {
+/** True when the checked repository is public: --public-repo, `repo-visibility: public`, or the event payload says so. */
+function isPublicRepo(opts, env) {
+  if (opts.publicRepo) return true;
+  const given = opts.repoVisibility.toLowerCase();
+  if (given) return given === "public";
+  try {
+    const repository = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).repository ?? {};
+    return repository.visibility === "public" || repository.private === false;
+  } catch {
+    return false;
+  }
+}
+
+const csv = (s) =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** The checks `public-repo` and `privacy` for a public repository: every Markdown file of the repository at `cwd`. */
+async function publicRepoChecks({ cwd, docsRoot, opts, env, fetch, privacyAllow, privacyDeny }) {
+  const res = await checkPublicRepo({
+    cwd,
+    docsRoot,
+    // With --only (the stripped tree of a mirror) the work tree may be a clone of a private repository, whose name
+    // would pass for public: only an explicit --repo counts.
+    self: (opts.only ? opts.repo : repositoryOf(opts, env, cwd)) ?? "",
+    exclude: csv(opts.publicSkip),
+    known: csv(opts.publicRepos).map((r) => r.replace(/^pyck-ai\//i, "").toLowerCase()),
+    token: env.INPUT_TOKEN || env.GITHUB_TOKEN || env.GH_TOKEN || "",
+    fetch,
+    relativeLinks,
+    alone: Boolean(opts.only),
+  });
+  const privacy = checkPrivacy({ pages: res.files, allow: privacyAllow, deny: privacyDeny });
+  return [
+    {
+      name: "public-repo",
+      found: res.found,
+      ok: `${res.files.length} files, no internal page, internal block or private repository named`,
+      bad: (n) =>
+        `${n} finding(s). A public repository holds only pages with "public: true" that are no draft, no <!-- internal --> block, no link to such a page and no URL of a pyck-ai repository that is not public. Fix the line, or pass known public repositories with --public-repos a,b,c.`,
+    },
+    {
+      name: "privacy",
+      found: privacy.found,
+      ok: `${privacy.pages} files of a public repository, no finding`,
+      bad: (n) =>
+        `${n} finding(s). A public repository names no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), or add a public host to privacy-allow.`,
+    },
+  ];
+}
+
+/** Prints the checks and returns the exit code. */
+function report(checks, log, error) {
+  let failed = false;
+  for (const c of checks) {
+    for (const line of c.found) log(line);
+    if (c.found.length) {
+      failed = true;
+      error(`docs-check ${c.name}: ${c.bad(c.found.length)}`);
+    } else log(`docs-check ${c.name}: ${c.ok}`);
+  }
+  return failed ? 1 : 0;
+}
+
+async function run(argv, env, cwd, log, error, lint, fetch) {
   const opts = parseArgs(argv, env, log, error);
   if ("exit" in opts) return opts.exit;
+  if (opts.only === "public-repo") {
+    const privacyAllow = parsePrivacyAllow(
+      opts.privacyAllow
+        ? readFileSync(inputFile(cwd, opts.privacyAllow, "privacy-allow file"), "utf8")
+        : "",
+    );
+    const privacyDeny = parsePrivacyDeny(
+      opts.privacyDeny
+        ? readFileSync(inputFile(cwd, opts.privacyDeny, "privacy-deny file"), "utf8")
+        : "",
+    );
+    const docsRoot = resolve(cwd, opts.docsRoot);
+    const checks = await publicRepoChecks({
+      cwd,
+      docsRoot,
+      opts,
+      env,
+      fetch,
+      privacyAllow,
+      privacyDeny,
+    });
+    return report(checks, log, error);
+  }
+  if (opts.only) throw new UsageError(`--only takes "public-repo", not "${opts.only}"`);
   const dir = resolve(cwd, opts.path);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new UsageError(`not a directory: ${opts.path}`);
@@ -902,9 +1008,18 @@ function run(argv, env, cwd, log, error, lint) {
     },
   ];
   const docsRoot = resolve(cwd, opts.docsRoot);
+  // A public repository: every Markdown file of the repository is read, whether or not it has a docs folder.
+  const publicRepo = isPublicRepo(opts, env);
+  if (publicRepo) {
+    checks.push(
+      ...(await publicRepoChecks({ cwd, docsRoot, opts, env, fetch, privacyAllow, privacyDeny })),
+    );
+  }
   if (!statSync(docsRoot, { throwIfNoEntry: false })?.isDirectory()) {
     checks.push({ name: "visibility", found: [], ok: "no docs folder, nothing checked" });
-    checks.push({ name: "privacy", found: [], ok: "no docs folder, nothing checked" });
+    if (!publicRepo) {
+      checks.push({ name: "privacy", found: [], ok: "no docs folder, nothing checked" });
+    }
     checks.push({ name: "source-refs", found: [], ok: "no docs folder, nothing checked" });
   } else {
     const visibility = checkVisibility({ docsRoot });
@@ -915,18 +1030,20 @@ function run(argv, env, cwd, log, error, lint) {
       bad: (n) =>
         `${n} finding(s). A page is public only with the front matter line "public: true"; "public" and "draft" are written exactly "public: true" or "draft: true", the "access:" key is retired, internal markers are balanced, and a public page links only to public pages that are no draft, unless the link sits inside an internal block.`,
     });
-    const privacy = checkPrivacy({
-      pages: visibility.publicMd,
-      allow: privacyAllow,
-      deny: privacyDeny,
-    });
-    checks.push({
-      name: "privacy",
-      found: privacy.found,
-      ok: `${privacy.pages} pages, no finding`,
-      bad: (n) =>
-        `${n} finding(s). Public pages name no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), move the detail to a page without "public: true" or into an internal block, or add a public host to privacy-allow.`,
-    });
+    if (!publicRepo) {
+      const privacy = checkPrivacy({
+        pages: visibility.publicMd,
+        allow: privacyAllow,
+        deny: privacyDeny,
+      });
+      checks.push({
+        name: "privacy",
+        found: privacy.found,
+        ok: `${privacy.pages} pages, no finding`,
+        bad: (n) =>
+          `${n} finding(s). Public pages name no host, address or environment of ours that is not public. Use a placeholder (example.com, <env>), move the detail to a page without "public: true" or into an internal block, or add a public host to privacy-allow.`,
+      });
+    }
     // The docs folder as git names it: relative to the repository root, forward slashes, no trailing slash.
     const docsName = relative(cwd, docsRoot).split(sep).join("/");
     const refs = checkSourceRefs({ cwd, docsRoot: docsName });
@@ -940,15 +1057,7 @@ function run(argv, env, cwd, log, error, lint) {
         `${n} comment(s) point into ${docsName}/. Source comments do not point into the docs folder: pages move and the pointer goes stale. Say it in the comment itself, or let the page name the source file as a code-font path from the repository root.`,
     });
   }
-  let failed = false;
-  for (const c of checks) {
-    for (const line of c.found) log(line);
-    if (c.found.length) {
-      failed = true;
-      error(`docs-check ${c.name}: ${c.bad(c.found.length)}`);
-    } else log(`docs-check ${c.name}: ${c.ok}`);
-  }
-  return failed ? 1 : 0;
+  return report(checks, log, error);
 }
 
 // Node resolves symlinks in the main module's URL but not in argv[1], so both

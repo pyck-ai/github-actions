@@ -67,7 +67,11 @@ test("a flag outside the front matter is no flag", () => {
 
 test("a block is found, markers in a code fence are text", () => {
   const md = "a\n<!-- internal -->\nb\n<!-- /internal -->\n```\n<!-- internal -->\n```\n";
-  expect(internalBlocks(md)).toEqual({ blocks: [{ open: 2, close: 4 }], errors: [] });
+  expect(internalBlocks(md)).toEqual({
+    blocks: [{ open: 2, close: 4 }],
+    markers: [2, 4],
+    errors: [],
+  });
   expect(removeInternalBlocks(md)).toBe("a\n```\n<!-- internal -->\n```\n");
 });
 
@@ -109,22 +113,23 @@ function workspace(files) {
   return ws;
 }
 
-function run(ws, argv = [ws]) {
+async function run(ws, argv = [ws], extra = {}) {
   const out = [];
   const err = [];
-  const status = main({
+  const status = await main({
     argv,
     env: {},
     cwd: ws,
     log: (l) => out.push(l),
     error: (l) => err.push(l),
+    ...extra,
   });
   return { status, out, err };
 }
 
 const PUBLIC = "---\npublic: true\n---\n# Public\n";
 
-test("deletes internal and draft pages, strips blocks, removes empty folders, keeps other files", () => {
+test("deletes internal and draft pages, strips blocks, removes empty folders, keeps other files", async () => {
   const ws = workspace({
     "docs/a.md": PUBLIC,
     "docs/b.md": "---\ntitle: internal\n---\n# B\n",
@@ -139,7 +144,7 @@ test("deletes internal and draft pages, strips blocks, removes empty folders, ke
     "other/h.md": "# outside the docs root\n",
   });
   try {
-    const { status, out, err } = run(ws);
+    const { status, out, err } = await run(ws);
     expect(err).toEqual([]);
     expect(status).toBe(0);
     expect(out[0]).toBe(
@@ -160,7 +165,7 @@ test("deletes internal and draft pages, strips blocks, removes empty folders, ke
   }
 });
 
-test("a malformed flag or marker fails with file:line and changes nothing", () => {
+test("a malformed flag or marker fails with file:line and changes nothing", async () => {
   const ws = workspace({
     "docs/a.md": PUBLIC,
     "docs/b.md": "---\npublic: yes\n---\n",
@@ -169,7 +174,7 @@ test("a malformed flag or marker fails with file:line and changes nothing", () =
     "docs/e.md": "# internal, would be deleted\n",
   });
   try {
-    const { status, err } = run(ws);
+    const { status, err } = await run(ws);
     expect(status).toBe(1);
     expect(err[0]).toStartWith("docs/b.md:2: public: yes (wrong form");
     expect(err[1]).toBe("docs/c.md:4: <!-- internal --> is never closed by <!-- /internal -->");
@@ -185,11 +190,11 @@ test("a malformed flag or marker fails with file:line and changes nothing", () =
   }
 });
 
-test("a symlinked page is deleted, never followed", () => {
+test("a symlinked page is deleted, never followed", async () => {
   const ws = workspace({ "docs/a.md": PUBLIC, "outside.md": PUBLIC });
   try {
     symlinkSync(join(ws, "outside.md"), join(ws, "docs/link.md"));
-    expect(run(ws).status).toBe(0);
+    expect((await run(ws)).status).toBe(0);
     expect(existsSync(join(ws, "docs/link.md"))).toBe(false);
     expect(existsSync(join(ws, "outside.md"))).toBe(true);
   } finally {
@@ -197,15 +202,15 @@ test("a symlinked page is deleted, never followed", () => {
   }
 });
 
-test("--docs-root and the action inputs pick the docs folder", () => {
+test("--docs-root and the action inputs pick the docs folder", async () => {
   const ws = workspace({ "site/a.md": "# internal\n", "docs/b.md": "# internal\n" });
   try {
-    expect(run(ws, [ws, "--docs-root", "site"]).status).toBe(0);
+    expect((await run(ws, [ws, "--docs-root", "site"])).status).toBe(0);
     // The docs root itself stays, empty.
     expect(readdirSync(join(ws, "site"))).toEqual([]);
     expect(existsSync(join(ws, "docs/b.md"))).toBe(true);
     const out = [];
-    const status = main({
+    const status = await main({
       argv: [],
       env: { GITHUB_ACTIONS: "true", INPUT_PATH: ".", "INPUT_DOCS-ROOT": "" },
       cwd: ws,
@@ -219,21 +224,88 @@ test("--docs-root and the action inputs pick the docs folder", () => {
   }
 });
 
-test("a bad path, a docs root outside the directory and an unknown option exit with 2", () => {
+test("a bad path, a docs root outside the directory and an unknown option exit with 2", async () => {
   const ws = workspace({ "docs/a.md": "# internal\n", "x/y.md": "# internal\n" });
   try {
-    expect(run(ws, [join(ws, "nope")]).err[0]).toContain("not a directory");
-    expect(run(ws, [ws, "--docs-root", "nope"]).err[0]).toContain("is not a folder in");
-    expect(run(ws, [ws, "--docs-root", ".."]).err[0]).toContain("is not a folder below");
-    expect(run(ws, [ws, "--docs-root", "."]).err[0]).toContain("is not a folder below");
-    expect(run(ws, [ws, "--bogus"]).err[0]).toBe("docs-strip: unknown option --bogus");
-    expect(run(ws, []).err[0]).toContain("no directory given");
+    expect((await run(ws, [join(ws, "nope")])).err[0]).toContain("not a directory");
+    expect((await run(ws, [ws, "--docs-root", "nope"])).err[0]).toContain("is not a folder in");
+    expect((await run(ws, [ws, "--docs-root", ".."])).err[0]).toContain("is not a folder below");
+    expect((await run(ws, [ws, "--docs-root", "."])).err[0]).toContain("is not a folder below");
+    expect((await run(ws, [ws, "--bogus"])).err[0]).toBe("docs-strip: unknown option --bogus");
+    expect((await run(ws, [])).err[0]).toContain("no directory given");
     for (const argv of [[join(ws, "nope")], [ws, "--docs-root", ".."], [ws, "--bogus"], []]) {
-      expect(run(ws, argv).status).toBe(2);
+      expect((await run(ws, argv)).status).toBe(2);
     }
     expect(existsSync(join(ws, "docs/a.md"))).toBe(true);
     expect(existsSync(join(ws, "x/y.md"))).toBe(true);
   } finally {
     rmSync(ws, { recursive: true, force: true });
   }
+});
+
+test("--check-public-repo runs docs-check's public-repo check on the stripped tree", async () => {
+  const ws = workspace({
+    "docs/a.md": "---\npublic: true\n---\nkeep\n<!-- internal -->\nsecret\n<!-- /internal -->\n",
+    "docs/b.md": "# internal\n",
+  });
+  try {
+    const calls = [];
+    const check = async (opts) => {
+      calls.push(opts);
+      // At this point the tree is already stripped.
+      expect(existsSync(join(ws, "docs/b.md"))).toBe(false);
+      return 0;
+    };
+    const res = await run(ws, [ws, "--check-public-repo", "--public-repos", "a,b"], { check });
+    expect(res.status).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].argv).toEqual([
+      "--only",
+      "public-repo",
+      "--docs-root",
+      "docs",
+      "--public-repos",
+      "a,b",
+    ]);
+    expect(calls[0].cwd).toBe(ws);
+    expect(calls[0].env.GITHUB_REPOSITORY).toBe("");
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("--check-public-repo returns the check's status, and does not run when the strip fails", async () => {
+  const ws = workspace({ "docs/a.md": PUBLIC });
+  try {
+    const failing = await run(ws, [ws, "--check-public-repo"], { check: async () => 1 });
+    expect(failing.status).toBe(1);
+    expect(failing.err.join("\n")).toContain("not fit for a public repository");
+    let ran = false;
+    writeFileSync(join(ws, "docs/bad.md"), "---\npublic: yes\n---\n");
+    const broken = await run(ws, [ws, "--check-public-repo"], {
+      check: async () => ((ran = true), 0),
+    });
+    expect(broken.status).toBe(1);
+    expect(ran).toBe(false);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("without --check-public-repo the check is not loaded", async () => {
+  const ws = workspace({ "docs/a.md": PUBLIC });
+  try {
+    let ran = false;
+    const res = await run(ws, [ws], { check: async () => ((ran = true), 0) });
+    expect(res.status).toBe(0);
+    expect(ran).toBe(false);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("pageFlags tells public: false from a missing key, and internalBlocks lists every marker", () => {
+  expect(pageFlags("---\npublic: false\n---\n").lines).toEqual({ public: 2, draft: 0 });
+  expect(pageFlags("---\ntitle: x\n---\n").lines).toEqual({ public: 0, draft: 0 });
+  expect(internalBlocks("a\n<!-- /internal -->\n<!-- internal -->\n").markers).toEqual([2, 3]);
 });

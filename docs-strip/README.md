@@ -4,6 +4,7 @@
 ## Contents
 
 - [Usage](#usage)
+- [Publishing to a public mirror](#publishing-to-a-public-mirror)
 - [What it does](#what-it-does)
 - [Rules](#rules)
 -->
@@ -22,22 +23,41 @@ Run it on a checkout, or on a copy of one, before publishing the copy:
   with:
     path: . # optional
     docs-root: docs # optional
+    check-public-repo: "true" # optional, for a tree that a public mirror publishes
+    public-repos: some-repo,other-repo # optional, with check-public-repo
 ```
 
 Locally:
 
 ```sh
-node docs-strip/strip.mjs <dir> [--docs-root docs]
+node docs-strip/strip.mjs <dir> [--docs-root docs] [--check-public-repo [--public-repos a,b,c]]
 ```
 
-| Input       | Default | Meaning                                                                                                                                            |
-| ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`      | `.`     | Folder to strip, relative to the workspace: the root of the checkout. The CLI takes it as its first argument.                                      |
-| `docs-root` | `docs`  | Docs folder below `path` whose Markdown files are stripped; files outside it are not touched. It must be a folder below `path`, not `path` itself. |
+| Input               | CLI                   | Default | Meaning                                                                                                                                                                                    |
+| ------------------- | --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`              | first argument        | `.`     | Folder to strip, relative to the workspace: the root of the checkout.                                                                                                                      |
+| `docs-root`         | `--docs-root`         | `docs`  | Docs folder below `path` whose Markdown files are stripped; files outside it are not touched. It must be a folder below `path`, not `path` itself.                                         |
+| `check-public-repo` | `--check-public-repo` | `false` | After the strip, run [docs-check's public-repo check](../docs-check/README.md#the-public-repo-check) on the result and fail the step when it finds something. See the next section.        |
+| `public-repos`      | `--public-repos`      | empty   | Comma separated pyck-ai repositories known to be public, for `check-public-repo` when the GitHub API is not reachable. The API call uses `GITHUB_TOKEN` of the environment when it is set. |
 
 The strip is destructive on purpose: use it on the copy that is published (the mirror's working tree, the docs site's collected pages), never on the checkout the team works in.
 
-Exit codes: 0 done, 1 a malformed flag or marker (nothing was changed), 2 a bad path or option.
+Exit codes: 0 done, 1 a malformed flag or marker (nothing was changed) or, with `check-public-repo`, a finding of that check (the tree is stripped already), 2 a bad path or option.
+
+## Publishing to a public mirror
+
+A public mirror (pyck to pyck-oss) publishes the stripped tree, so the mirror workflow runs the strip on its working copy and then the `public-repo` check of [docs-check](../docs-check/README.md#the-public-repo-check) on the result. The strip only touches `docs-root`; the check reads every Markdown file of the tree, so it also catches what the strip does not remove: a README or an `AGENTS.md` outside `docs-root` that holds an internal marker, says `public: false`, links to an internal page or names a private pyck-ai repository or host. Fix those in the source repository.
+
+```yaml
+- uses: pyck-ai/github-actions/docs-strip@<sha>
+  with:
+    path: mirror-tree # the working copy that is pushed to the public repository
+    check-public-repo: "true"
+  env:
+    GITHUB_TOKEN: ${{ github.token }} # read access to repository metadata; a repository the token cannot see counts as private
+```
+
+`check-public-repo` is the same as a second step that runs `node docs-check/check.mjs --only public-repo` with the working copy as the current folder. The checked tree is not the repository the job runs in, so the check does not treat `GITHUB_REPOSITORY` as public: every pyck-ai repository named in a file is asked of the GitHub API, and the check fails closed when it cannot tell (pass `public-repos` to name the known public ones, for example the mirror's own name).
 
 ## What it does
 

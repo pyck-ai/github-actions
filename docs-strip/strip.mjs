@@ -45,13 +45,14 @@ function frontMatterEnd(lines) {
 /**
  * The page flags of one Markdown file, read as lines like the docs site does: `{ public, draft, errors }`.
  * `public` and `draft` are true only for the exact top-level line `public: true` / `draft: true` (`: false` and a
- * missing key are false). `errors` is [{ line, message }] for a key written in another form, a key twice and the
+ * missing key are false); `lines` holds the line of a well-formed key (0 when there is none, so `public: false` is
+ * told from a missing key). `errors` is [{ line, message }] for a key written in another form, a key twice and the
  * retired `access:` key.
  */
 export function pageFlags(md) {
   const lines = md.split(/\r?\n/);
   const end = frontMatterEnd(lines);
-  const flags = { public: false, draft: false, errors: [] };
+  const flags = { public: false, draft: false, errors: [], lines: { public: 0, draft: 0 } };
   for (const name of ["public", "draft", "access"]) {
     const key = new RegExp(`^["']?${name}["']?\\s*:`, "i");
     const literal = new RegExp(`^${name}: (true|false)$`);
@@ -72,8 +73,10 @@ export function pageFlags(md) {
       } else {
         first = n + 1;
         const ok = literal.exec(lines[n]);
-        if (ok) flags[name] = ok[1] === "true";
-        else {
+        if (ok) {
+          flags[name] = ok[1] === "true";
+          flags.lines[name] = n + 1;
+        } else {
           flags.errors.push({
             line: n + 1,
             message: `${text} (wrong form: write exactly "${name}: true" or "${name}: false", lowercase, no quotes)`,
@@ -97,14 +100,16 @@ const MARKER = /<!--\s*\/?\s*internal\s*-->/i;
 const MARKER_LINE = /^\s*<!--\s*(\/?)\s*internal\s*-->\s*$/i;
 
 /**
- * The internal blocks of one Markdown file: `{ blocks, errors }`. `blocks` is [{ open, close }], the 1-based lines of
- * the two marker lines. `errors` is [{ line, message }] for a marker that is not alone on its line, a nested marker,
+ * The internal blocks of one Markdown file: `{ blocks, markers, errors }`. `blocks` is [{ open, close }], the 1-based
+ * lines of the two marker lines; `markers` lists the lines of every marker that stands alone on its line, balanced or
+ * not. `errors` is [{ line, message }] for a marker that is not alone on its line, a nested marker,
  * a closing marker with no opening one and an opening marker that is never closed. Fenced code (and the front matter)
  * is not read: a marker there is text.
  */
 export function internalBlocks(md) {
   const lines = md.split(/\r?\n/);
   const blocks = [];
+  const markers = [];
   const errors = [];
   let open = 0;
   let fence = null;
@@ -116,6 +121,7 @@ export function internalBlocks(md) {
       continue;
     }
     if (fence || !MARKER.test(lines[i])) continue;
+    markers.push(i + 1);
     const alone = MARKER_LINE.exec(lines[i]);
     if (!alone) {
       errors.push({
@@ -142,7 +148,7 @@ export function internalBlocks(md) {
   if (open) {
     errors.push({ line: open, message: "<!-- internal --> is never closed by <!-- /internal -->" });
   }
-  return { blocks, errors };
+  return { blocks, markers, errors };
 }
 
 /** `md` without its internal blocks, marker lines included. Call it on a page whose blocks have no error. */
@@ -239,14 +245,23 @@ export function strip({ base, docsRoot }) {
 
 function parseArgs(argv, env, log, error) {
   if (env.GITHUB_ACTIONS === "true") {
-    return { dir: env.INPUT_PATH || ".", docsRoot: env["INPUT_DOCS-ROOT"] || "docs" };
+    return {
+      dir: env.INPUT_PATH || ".",
+      docsRoot: env["INPUT_DOCS-ROOT"] || "docs",
+      checkPublicRepo: env["INPUT_CHECK-PUBLIC-REPO"] === "true",
+      publicRepos: env["INPUT_PUBLIC-REPOS"] || "",
+    };
   }
-  const opts = { dir: "", docsRoot: "docs" };
+  const opts = { dir: "", docsRoot: "docs", checkPublicRepo: false, publicRepos: "" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--docs-root") opts.docsRoot = argv[++i] ?? "";
+    else if (a === "--check-public-repo") opts.checkPublicRepo = true;
+    else if (a === "--public-repos") opts.publicRepos = argv[++i] ?? "";
     else if (a === "-h" || a === "--help") {
-      log("usage: node strip.mjs <dir> [--docs-root <dir>]");
+      log(
+        "usage: node strip.mjs <dir> [--docs-root <dir>] [--check-public-repo [--public-repos a,b,c]]",
+      );
       return { exit: 0 };
     } else if (a.startsWith("-")) {
       error(`docs-strip: unknown option ${a}`);
@@ -265,12 +280,14 @@ function parseArgs(argv, env, log, error) {
 
 // ---------------------------------------------------------------------- main
 
-export function main({
+/** `check` is injectable: it has docs-check's `main` signature and is imported only for --check-public-repo. */
+export async function main({
   argv = process.argv.slice(2),
   env = process.env,
   cwd = process.cwd(),
   log = console.log,
   error = console.error,
+  check,
 } = {}) {
   try {
     const opts = parseArgs(argv, env, log, error);
@@ -302,7 +319,27 @@ export function main({
     log(
       `docs-strip: ${res.kept} pages kept (${res.stripped} with internal blocks removed), ${res.deleted} deleted, ${res.folders} empty folders removed in ${rel}`,
     );
-    return 0;
+    if (!opts.checkPublicRepo) return 0;
+    // The stripped tree is what a public mirror publishes: run docs-check's public-repo check on it. It is loaded
+    // here only because docs-check imports this file for the flag and marker rules.
+    const runCheck = check ?? (await import("../docs-check/check.mjs")).main;
+    const status = await runCheck({
+      argv: [
+        "--only",
+        "public-repo",
+        "--docs-root",
+        opts.docsRoot,
+        ...(opts.publicRepos ? ["--public-repos", opts.publicRepos] : []),
+      ],
+      // The checked tree is not the repository the job runs in: no GITHUB_REPOSITORY, no action inputs.
+      env: { ...env, GITHUB_ACTIONS: "", GITHUB_REPOSITORY: "" },
+      cwd: base,
+      log,
+      error,
+    });
+    if (status !== 0)
+      error("docs-strip: the stripped tree is not fit for a public repository (see above)");
+    return status;
   } catch (err) {
     if (err instanceof UsageError) {
       error(`docs-strip: ${err.message}`);
@@ -316,5 +353,5 @@ export function main({
 // Node resolves symlinks in the main module's URL but not in argv[1], so both
 // sides compare as real paths: a checkout reached through a symlink must still run.
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  process.exit(main());
+  process.exit(await main());
 }

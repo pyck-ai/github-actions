@@ -17,7 +17,13 @@ description: >-
   repository's deny list. A seventh check, `source-refs`, reads the comments of
   the repository's tracked source files and fails on a comment that points into
   `docs-root`. Plain Node; markdownlint runs through `npx`, which needs
-  network on first use. Runs locally as `node docs-check/check.mjs <path>`.
+  network on first use. In a public repository (input `repo-visibility`) an
+  eighth check, `public-repo`, reads every Markdown file of the repository and
+  fails on a page that is not `public: true` below `docs-root`, on a
+  `public: false` or `draft: true` page anywhere, on any internal block marker,
+  on a link to such a page and on a URL of a pyck-ai repository that is not
+  public; the privacy check then reads every file too. Runs locally as
+  `node docs-check/check.mjs <path>`.
 inputs:
   path:
     description: Docs folder to check, relative to the workspace.
@@ -59,6 +65,37 @@ inputs:
       workspace: one word or one regular expression between slashes (`/.../`)
       per line, matched as whole words, case-insensitive; `#` starts a comment.
       Keep the file private to the repository. Empty means none.
+    required: false
+    default: ""
+  repo-visibility:
+    description: >-
+      Visibility of the repository being checked: `public` switches on the
+      `public-repo` check (and the privacy check then reads every Markdown file
+      of the repository), any other value switches it off. Empty means the
+      visibility in the workflow's event payload (`GITHUB_EVENT_PATH`), which is
+      `private` when the payload does not say.
+    required: false
+    default: ""
+  public-repos:
+    description: >-
+      Comma separated names of pyck-ai repositories known to be public
+      (`name` or `pyck-ai/name`). The `public-repo` check asks the GitHub API
+      about every other pyck-ai repository that a file names in a URL; this list
+      is the answer when the API is not reachable.
+    required: false
+    default: ""
+  public-skip:
+    description: >-
+      Comma separated path prefixes, relative to the workspace, that the
+      `public-repo` check does not read (test fixtures that hold bad examples on
+      purpose).
+    required: false
+    default: ""
+  token:
+    description: >-
+      Token for the GitHub API calls of the `public-repo` check, which needs only
+      read access to public repository metadata. Empty means `GITHUB_TOKEN` of the
+      environment, then unauthenticated calls.
     required: false
     default: ""
 runs:
