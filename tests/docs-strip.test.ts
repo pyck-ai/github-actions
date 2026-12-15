@@ -53,7 +53,11 @@ describe("docs-strip", () => {
       "docs/a.md": "---\npublic: true\n---\n<!-- internal -->\nx\n",
       "docs/b.md": "# internal\n",
     });
-    const res = spawnSync("node", [script, ws], { encoding: "utf8" });
+    // CI sets GITHUB_ACTIONS=true, which makes the script read INPUT_PATH instead of argv.
+    const res = spawnSync("node", [script, ws], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: "" },
+    });
     expect(res.status).toBe(1);
     expect(res.stderr).toContain(
       "docs/a.md:4: <!-- internal --> is never closed by <!-- /internal -->",
