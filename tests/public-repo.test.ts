@@ -191,7 +191,7 @@ describe("public-repo check", () => {
       });
       const res = await run(ws);
       expect(res.out).not.toContain("README.md");
-      // docs/b.md itself is still a finding (it is below the docs root with no flag).
+      // The target page itself is still a finding (it is below the docs root with no flag).
       expect(res.out).toContain("docs/b.md:1: public-repo: page without");
     });
 
