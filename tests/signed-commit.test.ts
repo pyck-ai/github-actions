@@ -28,7 +28,7 @@ const inputs = {
   token: "secret-token",
   branch: "main",
   message: "deploy: tag images\n\nbody line",
-  repository: "pyck-ai/deployment",
+  repository: "acme/deployment",
   graphqlUrl: "https://example.test/graphql",
 };
 

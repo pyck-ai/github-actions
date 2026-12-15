@@ -116,7 +116,7 @@ runs:
     # that toolchain into GOMODCACHE as read-only files, and the module cache
     # restore then fails on every one of them ("Cannot open: File exists", tar
     # exit 2): the cache counted as a miss and every job downloaded and
-    # uploaded 1 to 2 GB for nothing (pyck-ai/pyck, .github/actions/go-cache).
+    # uploaded 1 to 2 GB for nothing (the pyck monorepo's go-cache action).
     - name: Resolve the Go cache directories
       id: dirs
       if: steps.env.outputs.pyck == 'true'

@@ -4,10 +4,10 @@ import { InputError } from "./inputs.js";
 
 describe("parseRepository", () => {
   it("splits owner and repo", () => {
-    expect(parseRepository("pyck-ai/demo")).toEqual({ owner: "pyck-ai", repo: "demo" });
+    expect(parseRepository("acme/demo")).toEqual({ owner: "acme", repo: "demo" });
   });
 
-  it.each([undefined, "", "demo", "/demo", "pyck-ai/", "a/b/c"])(
+  it.each([undefined, "", "demo", "/demo", "acme/", "a/b/c"])(
     "rejects %j with an InputError naming the value",
     (raw) => {
       expect(() => parseRepository(raw)).toThrow(InputError);

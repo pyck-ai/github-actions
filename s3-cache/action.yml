@@ -120,7 +120,7 @@ runs:
     # the inputs it takes. Their env is the same and is written out each time
     # because composite steps cannot share an env block. See the README for
     # why each variable is set; the facts for pyck's own copy are in
-    # pyck-ai/pyck, .github/actions/go-cache/action.yml.
+    # the pyck monorepo's go-cache action.
     #
     # continue-on-error covers what runs-on/cache still raises as a failure
     # (an invalid key, for one) so that a cache problem never fails the job.

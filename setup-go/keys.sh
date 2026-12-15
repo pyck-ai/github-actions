@@ -5,7 +5,7 @@
 # Restore keys are one prefix per line, in the order they are tried.
 #
 # Key shape: go-<module>@<ref>:<rest>, which scripts/go-cache-prune.sh in
-# pyck-ai/pyck parses: the module ends at the first '@', the ref at the last
+# the pyck monorepo parses: the module ends at the first '@', the ref at the last
 # ':' (git forbids ':' in ref names).
 #   GOCACHE   go-<cache-key-prefix>/<variant>@<ref>:<go.sum hash>-<commit sha>
 #   GOMODCACHE go-modcache/<scope>@<ref>:<dependency hash>

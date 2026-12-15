@@ -42,7 +42,7 @@ function withHealthyCanary(fake: FakeGhcr): FakeGhcr {
 
 describe("applyPlan, circuit breaker: already tripped", () => {
   it("refuses to attempt any mutation and names the issue in the abort reason", async () => {
-    const state = { issueNumber: 7, issueUrl: "https://github.com/pyck-ai/x/issues/7" };
+    const state = { issueNumber: 7, issueUrl: "https://github.com/acme/x/issues/7" };
     const { breaker } = memoryBreaker(state);
     const fake = new FakeGhcr();
     const { mutator, attemptedVersionIds } = fake.mutator();
@@ -57,7 +57,7 @@ describe("applyPlan, circuit breaker: already tripped", () => {
   });
 
   it("also refuses when verification is configured: the breaker check happens first", async () => {
-    const state = { issueNumber: 7, issueUrl: "https://github.com/pyck-ai/x/issues/7" };
+    const state = { issueNumber: 7, issueUrl: "https://github.com/acme/x/issues/7" };
     const { breaker } = memoryBreaker(state);
     const fake = withHealthyCanary(new FakeGhcr());
     const { mutator, attemptedVersionIds } = fake.mutator();

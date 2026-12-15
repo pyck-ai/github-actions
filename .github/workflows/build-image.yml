@@ -470,7 +470,7 @@ jobs:
       # reason keeps only the last 3 lines of BuildKit's log, which for a
       # crash is usually a goroutine trace line, so the step also prints the
       # end of the log itself. The log sits next to the status file in
-      # /run/user/1001/runner-init/ (pyck-ai/github-runner README), but its
+      # /run/user/1001/runner-init/ (the runner image README), but its
       # file name is not part of runner-init's interface: a missing file only
       # prints a note and never changes the step's result.
       - name: Detect rootless BuildKit

@@ -54,7 +54,7 @@ export interface FakeOptions {
 }
 
 export const API = "https://api.github.test";
-export const OWNER_REPO = "pyck-ai/demo";
+export const OWNER_REPO = "acme/demo";
 
 export function createFakeGithub(options: FakeOptions): {
   fetch: typeof fetch;

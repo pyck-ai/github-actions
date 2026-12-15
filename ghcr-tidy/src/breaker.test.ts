@@ -38,7 +38,7 @@ describe("memoryBreaker", () => {
   });
 
   it("can be constructed already tripped", async () => {
-    const state = { issueNumber: 42, issueUrl: "https://github.com/pyck-ai/x/issues/42" };
+    const state = { issueNumber: 42, issueUrl: "https://github.com/acme/x/issues/42" };
     const { breaker } = memoryBreaker(state);
     expect(await breaker.isTripped()).toEqual(state);
   });
@@ -89,7 +89,7 @@ function fakeIssuesRequestable(): {
         const num = nextNumber++;
         issues.push({
           number: num,
-          html_url: `https://github.com/pyck-ai/x/issues/${String(num)}`,
+          html_url: `https://github.com/acme/x/issues/${String(num)}`,
           state: "open",
         });
         return Promise.resolve({ data: { number: num } });

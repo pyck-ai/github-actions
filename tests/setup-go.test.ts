@@ -275,7 +275,7 @@ describe("setup-go go-version.sh", () => {
 
 describe("setup-go keys.sh", () => {
   const base = {
-    GITHUB_REPOSITORY: "pyck-ai/pyck",
+    GITHUB_REPOSITORY: "acme/pyck",
     KEY_PREFIX: "",
     KEY_VARIANT: "test",
     KEY_SCOPE: "all",
@@ -337,7 +337,7 @@ describe("setup-go keys.sh", () => {
     expect(r.output["build-key"]).toBe("go-backend/picking/test@feat/x:bh-abc123");
   });
 
-  // The prune script of pyck-ai/pyck parses go-<module>@<ref>:<rest>: the
+  // The prune script of the pyck monorepo parses go-<module>@<ref>:<rest>: the
   // module ends at the first '@', the ref at the last ':'.
   it.each([
     ["build-key", "pyck/test", "feat/x"],

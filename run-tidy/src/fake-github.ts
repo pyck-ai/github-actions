@@ -49,7 +49,7 @@ export interface FakeOptions {
 }
 
 export const API = "https://api.github.test";
-export const OWNER_REPO = "pyck-ai/demo";
+export const OWNER_REPO = "acme/demo";
 
 const ALLOWED_QUERY = new Set(["per_page", "exclude_pull_requests", "page"]);
 

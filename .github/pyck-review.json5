@@ -1,5 +1,5 @@
-// This repository's pyck-review settings. See pyck-ai/pyck-review
-// docs/configuration.md for what reads this file and what the presets set.
+// This repository's pyck-review settings. See the pyck-review
+// documentation (configuration page) for what reads this file and what the presets set.
 {
   extends: ["recommended"],
   pullRequests: {
