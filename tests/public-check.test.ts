@@ -344,6 +344,68 @@ describe("public-check", () => {
     });
   });
 
+  describe("allow-file", () => {
+    const files = {
+      "docker-bake.hcl": 'source = "https://github.com/pyck-ai/pyck"\n',
+      "other.txt": "see pyck-ai/pyck\n",
+    };
+
+    it("exempts the reference in the named file only, and the allow file may lie outside the tree", async () => {
+      const ws = repo({
+        "tree/docker-bake.hcl": files["docker-bake.hcl"],
+        "allow.txt": "# reason: OCI label, temporary\n\ndocker-bake.hcl pyck-ai/pyck # why\n",
+      });
+      const res = await run(ws, ["tree", "--allow-file", "allow.txt"]);
+      expect(res.out).not.toContain("public-repo: pyck-ai/pyck");
+      expect(res.status).toBe(0);
+    });
+
+    it("fails the same reference in another file", async () => {
+      const ws = repo({ ...files, "allow.txt": "docker-bake.hcl pyck-ai/pyck\n" });
+      const res = await run(ws, ["--allow-file", "allow.txt"]);
+      expect(res.out).toContain("other.txt:1: public-repo: pyck-ai/pyck is not public");
+      expect(res.out).not.toContain("docker-bake.hcl:1");
+      expect(res.status).toBe(1);
+    });
+
+    it("fails an entry that matched nothing, as allow-unused", async () => {
+      const ws = repo({
+        "README.md": "# R\n",
+        "allow.txt": "# c\nREADME.md pyck-ai/pyck\n",
+      });
+      const res = await run(ws, ["--allow-file", "allow.txt", "--json"]);
+      const doc = JSON.parse(res.out);
+      expect(doc.checks[0].findings).toEqual([
+        expect.objectContaining({ file: "allow.txt", line: 2, rule: "allow-unused" }),
+      ]);
+      expect(res.status).toBe(1);
+    });
+
+    it("does not allow a privacy finding in an allowed file", async () => {
+      const ws = repo({
+        "docker-bake.hcl":
+          'source = "https://github.com/pyck-ai/pyck"\nhost = "secret.pyck.cloud"\n',
+        "allow.txt": "docker-bake.hcl pyck-ai/pyck\ndocker-bake.hcl secret.pyck.cloud\n",
+      });
+      await expect(run(ws, ["--allow-file", "allow.txt"])).resolves.toMatchObject({ status: 2 });
+      const ok = repo({
+        "docker-bake.hcl":
+          'source = "https://github.com/pyck-ai/pyck"\nhost = "secret.pyck.cloud"\n',
+        "allow.txt": "docker-bake.hcl pyck-ai/pyck\n",
+      });
+      const res = await run(ok, ["--allow-file", "allow.txt"]);
+      expect(res.out).toContain("docker-bake.hcl:2: privacy: secret.pyck.cloud");
+      expect(res.out).not.toContain("public-repo: pyck-ai/pyck is not public");
+      expect(res.status).toBe(1);
+    });
+
+    it("exits 2 for a missing allow file", async () => {
+      const res = await run(repo({ "README.md": "# R\n" }), ["--allow-file", "nope.txt"]);
+      expect(res.err).toContain('allow-file "nope.txt" is not a file');
+      expect(res.status).toBe(2);
+    });
+  });
+
   describe("privacy in every text file", () => {
     it("reads a README, a page without public: true and source files for private hosts and environment names", async () => {
       const ws = repo({

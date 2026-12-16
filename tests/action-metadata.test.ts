@@ -89,13 +89,14 @@ describe("action metadata", () => {
     expect(doc.inputs["docs-root"]?.default).toBe("docs");
   });
 
-  it("public-check is a node24 action with its ten inputs, off unless the repository is public", () => {
+  it("public-check is a node24 action with its eleven inputs, off unless the repository is public", () => {
     const doc = parse(readFileSync(join(root, "public-check", "action.yml"), "utf8")) as {
       inputs: Record<string, { default: string }>;
       runs: { using: string; main: string };
     };
     expect(doc.runs).toEqual({ using: "node24", main: "check.mjs" });
     expect(Object.keys(doc.inputs).sort()).toEqual([
+      "allow-file",
       "docs-root",
       "json",
       "path",

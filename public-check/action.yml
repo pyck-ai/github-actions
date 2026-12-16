@@ -73,6 +73,17 @@ inputs:
       the repository. Empty means none.
     required: false
     default: ""
+  allow-file:
+    description: >-
+      File of temporary, owner-approved exceptions for named private
+      repositories, relative to the workspace (it may lie outside `path`). One
+      entry per line, `<path> pyck-ai/<repo>`: the path relative to the
+      repository root, the reference as the check reports it. `#` starts a
+      comment. An entry exempts that reference in that file only, and an entry
+      that matches nothing is itself a finding. Host, address and environment
+      findings cannot be allowed. Empty means none.
+    required: false
+    default: ""
   token:
     description: >-
       Token for the GitHub API calls, which need only read access to public

@@ -4,7 +4,8 @@
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript action on the runner's bundled Node
 // and locally as
 //   node public-check/check.mjs [path] [--docs-root <dir>] [--public-repo] [--repo <owner/name>] [--public-repos a,b,c]
-//                               [--public-skip <path>,...] [--privacy-allow <file>] [--privacy-deny <file>] [--json]
+//                               [--public-skip <path>,...] [--privacy-allow <file>] [--privacy-deny <file>]
+//                               [--allow-file <file>] [--json]
 // <path> is the tree to read (default `.`): a checkout, or the stripped copy that a public mirror publishes.
 // The rules are in public-repo.mjs and privacy.mjs, which a central sweep imports; this file is the CLI around them.
 //
@@ -15,11 +16,11 @@
 // (or the mode is off), 1 when a check finds something, 2 for a bad path or option.
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { UsageError } from "../docs-strip/strip.mjs";
 import { parsePrivacyAllow, parsePrivacyDeny } from "./privacy.mjs";
-import { scanRepository } from "./public-repo.mjs";
+import { parseRefAllow, scanRepository } from "./public-repo.mjs";
 
 const csv = (s) =>
   s
@@ -38,6 +39,7 @@ function parseArgs(argv, env, log, error) {
     publicSkip: "",
     privacyAllow: "",
     privacyDeny: "",
+    allowFile: "",
     json: false,
   };
   if (env.GITHUB_ACTIONS === "true") {
@@ -51,6 +53,7 @@ function parseArgs(argv, env, log, error) {
       publicSkip: env["INPUT_PUBLIC-SKIP"] || "",
       privacyAllow: env["INPUT_PRIVACY-ALLOW"] || "",
       privacyDeny: env["INPUT_PRIVACY-DENY"] || "",
+      allowFile: env["INPUT_ALLOW-FILE"] || "",
       json: env.INPUT_JSON === "true",
     };
   }
@@ -64,10 +67,11 @@ function parseArgs(argv, env, log, error) {
     else if (a === "--public-skip") opts.publicSkip = argv[++i] ?? "";
     else if (a === "--privacy-allow") opts.privacyAllow = argv[++i] ?? "";
     else if (a === "--privacy-deny") opts.privacyDeny = argv[++i] ?? "";
+    else if (a === "--allow-file") opts.allowFile = argv[++i] ?? "";
     else if (a === "--json") opts.json = true;
     else if (a === "-h" || a === "--help") {
       log(
-        "usage: node check.mjs [path] [--docs-root <dir>] [--public-repo] [--repo <owner/name>] [--public-repos a,b,c] [--public-skip <path>,...] [--privacy-allow <file>] [--privacy-deny <file>] [--json]",
+        "usage: node check.mjs [path] [--docs-root <dir>] [--public-repo] [--repo <owner/name>] [--public-repos a,b,c] [--public-skip <path>,...] [--privacy-allow <file>] [--privacy-deny <file>] [--allow-file <file>] [--json]",
       );
       return { exit: 0 };
     } else if (a.startsWith("-")) {
@@ -144,16 +148,28 @@ export async function main({
         ? readFileSync(inputFile(cwd, opts.privacyDeny, "privacy-deny file"), "utf8")
         : "",
     );
+    const exclude = csv(opts.publicSkip);
+    let refAllow = [];
+    if (opts.allowFile) {
+      const file = inputFile(cwd, opts.allowFile, "allow-file");
+      refAllow = parseRefAllow(readFileSync(file, "utf8"), opts.allowFile);
+      // The allow file names the references it allows: inside the tree it is not read as a text file.
+      const inside = relative(tree, file);
+      if (!inside.startsWith("..") && !isAbsolute(inside))
+        exclude.push(inside.split(sep).join("/"));
+    }
     const res = await scanRepository({
       cwd: tree,
       docsRoot: resolve(tree, opts.docsRoot),
-      exclude: csv(opts.publicSkip),
+      exclude,
       known: csv(opts.publicRepos).map((r) => r.replace(/^pyck-ai\//i, "").toLowerCase()),
       self,
       token: env.INPUT_TOKEN || env.GITHUB_TOKEN || env.GH_TOKEN || "",
       fetch,
       allow,
       deny,
+      refAllow,
+      refAllowSource: opts.allowFile,
     });
     const total = res.checks.reduce((n, c) => n + c.findings.length, 0);
     if (opts.json) {

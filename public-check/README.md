@@ -7,6 +7,7 @@
 - [When it runs](#when-it-runs)
 - [What it checks](#what-it-checks)
 - [The Go module path exception](#the-go-module-path-exception)
+- [The allow file](#the-allow-file)
 - [Output](#output)
 - [Reusing it](#reusing-it)
 -->
@@ -58,6 +59,7 @@ node public-check/check.mjs [path] --public-repo [--json]
 | `public-skip`     | `--public-skip`    | empty   | Comma separated path prefixes, relative to `path`, that are not read: test fixtures and tests that hold bad examples on purpose.                                                                                                             |
 | `privacy-allow`   | `--privacy-allow`  | empty   | File of extra public hosts, addresses and names; see [the privacy rules](#what-it-checks).                                                                                                                                                   |
 | `privacy-deny`    | `--privacy-deny`   | empty   | File of extra private words (one word or `/regex/` per line, whole words, case-insensitive). Keep it private to the repository.                                                                                                              |
+| `allow-file`      | `--allow-file`     | empty   | File of temporary exceptions for named private repositories; see [The allow file](#the-allow-file). May lie outside `path`.                                                                                                                  |
 | `token`           | `GITHUB_TOKEN` env | empty   | Token for the GitHub API calls, which need only read access to public repository metadata. Empty means `GITHUB_TOKEN` or `GH_TOKEN` of the environment, then unauthenticated calls (which the API rate-limits: a refused call is a finding). |
 | `json`            | `--json`           | `false` | Print one JSON document instead of text lines. See [Output](#output).                                                                                                                                                                        |
 
@@ -114,6 +116,21 @@ A URL with a scheme to a private repository (`https://github.com/pyck-ai/<repo>/
 
 An issue number tells nothing about the repository, so `pyck-ai/<repo>#123` and `github.com/pyck-ai/<repo>/issues/123` (with or without `https://`) are no finding, in any file. The function is `isIssueReference`. Pull requests are not covered: `.../pull/123` fails, as does any other path below the repository.
 
+## The allow file
+
+For a reference to a private repository that the owner accepted for now, without widening the rules above, `allow-file` (`--allow-file <path>`) names it. The file may lie outside the checked tree: a mirror passes one from the source checkout. One entry per line, `<path> pyck-ai/<repo>`: the path relative to the repository root (the tree root), then the reference as the message reports it. `#` starts a comment; blank lines are ignored.
+
+```text
+# OCI image label; the public mirror still carries it. Remove when the label names the mirror.
+docker-bake.hcl pyck-ai/<repo>
+```
+
+- An entry exempts that reference in that file only, on every line of it. The same reference in another file is still a finding.
+- An entry that matched nothing is a finding itself (rule `allow-unused`, reported against the allow file), so a stale entry gets removed.
+- Only `private-repo` findings can be allowed. A host, address or environment name (`privacy`), an internal page or a repository the check cannot look up (`repo-unknown`) cannot.
+- An allow file inside the tree is not read as a text file (it names the references it allows).
+- Each entry should carry a comment with the reason, and each is temporary: delete it when the reference goes.
+
 ## Output
 
 Text, one finding per line (`file:line: <check>: <message>`), then one line per check on stderr when it found something and on stdout otherwise (`public-check <check>: <n> pages, ...`).
@@ -137,7 +154,7 @@ With `--json` (input `json: "true"`) the only output is one JSON document on std
 }
 ```
 
-`rule` is one of `page-flag`, `internal-marker`, `internal-link`, `private-repo`, `repo-unknown`, `privacy` and `orphan-file`. When the repository is not public the document is `{ "path": ..., "public": false, "files": 0, "findings": 0, "checks": [] }`.
+`rule` is one of `page-flag`, `internal-marker`, `internal-link`, `private-repo`, `repo-unknown`, `allow-unused`, `privacy` and `orphan-file`. When the repository is not public the document is `{ "path": ..., "public": false, "files": 0, "findings": 0, "checks": [] }`.
 
 ## Reusing it
 

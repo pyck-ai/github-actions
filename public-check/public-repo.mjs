@@ -24,7 +24,13 @@ import {
   statSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { internalBlocks, orphanFiles, pageFlags, relativeLinks } from "../docs-strip/strip.mjs";
+import {
+  UsageError,
+  internalBlocks,
+  orphanFiles,
+  pageFlags,
+  relativeLinks,
+} from "../docs-strip/strip.mjs";
 import { privacyHits } from "./privacy.mjs";
 
 const posix = (p) => p.split(sep).join("/");
@@ -210,6 +216,36 @@ export async function repoVisibility(repo, { token = "", fetch = globalThis.fetc
   }
 }
 
+// ------------------------------------------------------------ the reference allow list
+
+/**
+ * TEMPORARY, owner-approved exceptions of named references, from the content of an `allow-file`: one entry per
+ * line, `<path> <owner/repo>` (the path relative to the repository root, "/" separated; the reference as the
+ * message reports it), `#` starts a comment, blank lines are ignored. An entry exempts that reference in that file,
+ * on every line of it, and nothing else. Returns [{ file, repo, line, text }] (`repo` lowercase, without
+ * `pyck-ai/`; `line` in the allow file). Throws a UsageError for a line that is not an entry. `source` names the
+ * allow file in the error.
+ */
+export function parseRefAllow(text = "", source = "allow-file") {
+  const entries = [];
+  text.split(/\r?\n/).forEach((raw, n) => {
+    const line = raw.replace(/(^|\s)#.*$/, "").trim();
+    if (!line) return;
+    const parts = line.split(/\s+/);
+    const ref = /^pyck-ai\/([A-Za-z0-9][A-Za-z0-9._-]*)$/i.exec(parts[1] ?? "");
+    if (parts.length !== 2 || !ref) {
+      throw new UsageError(`${source}:${n + 1}: expected "<path> pyck-ai/<repo>", got "${line}"`);
+    }
+    entries.push({
+      file: parts[0].replace(/^\.\//, ""),
+      repo: ref[1].toLowerCase(),
+      line: n + 1,
+      text: `${parts[0]} pyck-ai/${ref[1]}`,
+    });
+  });
+  return entries;
+}
+
 // ------------------------------------------------------------------- the scan
 
 /**
@@ -221,7 +257,8 @@ export async function repoVisibility(repo, { token = "", fetch = globalThis.fetc
  *
  * `docsRoot` is the docs folder (absolute), `exclude` path prefixes that are not read, `known` the repositories
  * known to be public (lowercase names), `self` the "owner/name" of the repository checked (public by definition),
- * `allow` and `deny` the results of parsePrivacyAllow and parsePrivacyDeny. `fetch` is injectable.
+ * `allow` and `deny` the results of parsePrivacyAllow and parsePrivacyDeny. `refAllow` is the result of parseRefAllow
+ * and `refAllowSource` the name of its file (for the `allow-unused` finding). `fetch` is injectable.
  */
 export async function scanRepository({
   cwd,
@@ -233,6 +270,8 @@ export async function scanRepository({
   fetch = globalThis.fetch,
   allow,
   deny = [],
+  refAllow = [],
+  refAllowSource = "allow-file",
 }) {
   const pages = [];
   const names = textFiles(cwd, exclude);
@@ -319,6 +358,7 @@ export async function scanRepository({
     }
   }
 
+  const used = new Set();
   const selfName = self.toLowerCase();
   const selfRepo = selfName.startsWith("pyck-ai/") ? selfName.slice("pyck-ai/".length) : "";
   for (const [repo, where] of [...refs].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -330,6 +370,12 @@ export async function scanRepository({
       ? `cannot tell whether pyck-ai/${repo} is public (no answer from the GitHub API; pass the known public repositories with --public-repos a,b,c or the public-repos input)`
       : `pyck-ai/${repo} is not public (the GitHub API finds no public repository of that name; a public repository names no internal resource)`;
     for (const { name, line } of where) {
+      // An allow entry is used when its reference would be a finding here; only a `private-repo` finding is exempt.
+      const entry = refAllow.find((e) => e.file === name && e.repo === repo);
+      if (entry) {
+        used.add(entry);
+        if (!unknown) continue;
+      }
       repoFindings.push({
         file: name,
         line,
@@ -337,6 +383,15 @@ export async function scanRepository({
         message,
       });
     }
+  }
+  for (const e of refAllow) {
+    if (used.has(e)) continue;
+    repoFindings.push({
+      file: refAllowSource,
+      line: e.line,
+      rule: "allow-unused",
+      message: `"${e.text}" allows nothing: ${e.file} holds no reference to pyck-ai/${e.repo} that would be a finding (remove the entry; an allow entry is temporary)`,
+    });
   }
 
   const order = (a, b) =>
