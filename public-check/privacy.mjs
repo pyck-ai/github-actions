@@ -115,25 +115,30 @@ export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
     // A percent-escape is no part of a name: in `https%3A%2F%2Fdocs.pyck.cloud` the host is docs.pyck.cloud.
     text = text.replace(/%[0-9a-f]{2}/gi, "   ");
     for (const m of text.matchAll(HOST_NAME)) {
-      const name = m[0].toLowerCase();
+      // An underscore ends the last label: a host in Markdown emphasis (underscores around it) or followed by `_x`
+      // is still that host.
+      const shown = m[0].replace(/_[^.]*$/, "");
+      const name = shown.toLowerCase();
       // A Tailscale name is a private machine, whoever's tailnet it is, and there is no public one to allow.
       if (TAILNET_HOST.test(name) && !allow.hosts.has(name)) {
         add(
           m.index,
-          m[0],
+          shown,
           `host on a tailnet (ts.net) names a private machine. ${PLACEHOLDER_FIX} (a host such as example.com), or add a public host to privacy-allow`,
         );
         continue;
       }
       // A name ending in .localhost is no host of ours, so it never matches OWN_DOMAIN.
       const own = OWN_DOMAIN.exec(name);
-      if (!own || name === own[1] || allow.hosts.has(name) || ERROR_DOMAIN.test(name)) continue;
+      // `_docs.pyck.cloud_` is an allowed host in emphasis; a leading "_" is part of a name only when the list says so.
+      const allowed = allow.hosts.has(name) || allow.hosts.has(name.replace(/^_+/, ""));
+      if (!own || name === own[1] || allowed || ERROR_DOMAIN.test(name)) continue;
       const env = ENV_LABEL.test(name.split(".")[0])
         ? `; a ${name.split(".")[0]}. sub-domain names an environment`
         : "";
       add(
         m.index,
-        m[0],
+        shown,
         `host under ${own[1]} is not on the allow list${env}. ${PLACEHOLDER_FIX} (a host such as example.com), or add a public host to privacy-allow`,
       );
     }

@@ -31,10 +31,10 @@ Locally:
 node docs-strip/strip.mjs <dir> [--docs-root docs]
 ```
 
-| Input       | CLI            | Default | Meaning                                                                                                                           |
-| ----------- | -------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `path`      | first argument | `.`     | Folder to strip, relative to the workspace: the root of the checkout.                                                             |
-| `docs-root` | `--docs-root`  | `docs`  | Docs folder below `path` that is stripped; files outside it are not touched. It must be a folder below `path`, not `path` itself. |
+| Input       | CLI            | Default | Meaning                                                                                                                                                                              |
+| ----------- | -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`      | first argument | `.`     | Folder to strip, relative to the workspace: the root of the checkout.                                                                                                                |
+| `docs-root` | `--docs-root`  | `docs`  | Docs folder below `path` that is stripped; files outside it are not touched. It must be a folder below `path`, not `path` itself, and no part of its path may be a symlink (exit 2). |
 
 The strip is destructive on purpose: use it on the copy that is published (the mirror's working tree, the docs site's collected pages), never on the checkout the team works in.
 

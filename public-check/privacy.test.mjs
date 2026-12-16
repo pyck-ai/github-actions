@@ -10,6 +10,14 @@ test("docs.pyck.cloud is a public host, also inside a percent-escaped URL", () =
   ]);
 });
 
+test("an underscore ends a host name: Markdown emphasis and a suffix do not hide it", () => {
+  const hits = (text) => privacyHits(text).map((h) => h.match);
+  expect(hits("_example-box.pyck.dev_ is up\n")).toEqual(["_example-box.pyck.dev"]);
+  expect(hits("see example-box.pyck.dev_x\n")).toEqual(["example-box.pyck.dev"]);
+  expect(hits("*_docs.pyck.cloud_*\n")).toEqual([]);
+  expect(hits("my_host.pyck.dev\n")).toEqual(["my_host.pyck.dev"]);
+});
+
 test("internal-only hosts and cluster names are hits, public hosts and region codes are not", () => {
   const hits = (text) => privacyHits(text).map((h) => h.match);
   expect(hits("call https://example-box.pyck.dev/v1 and box.tail1234.ts.net\n")).toEqual([

@@ -150,13 +150,13 @@ export async function main({
     );
     const exclude = csv(opts.publicSkip);
     let refAllow = [];
+    let refFile = "";
     if (opts.allowFile) {
       const file = inputFile(cwd, opts.allowFile, "allow-file");
       refAllow = parseRefAllow(readFileSync(file, "utf8"), opts.allowFile);
-      // The allow file names the references it allows: inside the tree it is not read as a text file.
+      // The allow file names the references it allows: inside the tree only the repository-name rule skips it.
       const inside = relative(tree, file);
-      if (!inside.startsWith("..") && !isAbsolute(inside))
-        exclude.push(inside.split(sep).join("/"));
+      if (!inside.startsWith("..") && !isAbsolute(inside)) refFile = inside.split(sep).join("/");
     }
     const res = await scanRepository({
       cwd: tree,
@@ -170,6 +170,7 @@ export async function main({
       deny,
       refAllow,
       refAllowSource: opts.allowFile,
+      refFile,
     });
     if (res.files === 0) {
       throw new UsageError(
@@ -183,12 +184,14 @@ export async function main({
           path: opts.path,
           public: true,
           files: res.files,
+          skipped: res.skipped,
           findings: total,
           checks: res.checks.map((c) => ({ name: c.name, findings: c.findings })),
         }),
       );
       return total ? 1 : 0;
     }
+    for (const s of res.skipped) log(`public-check: ${s.file} not read: ${s.why}`);
     for (const c of res.checks) {
       for (const f of c.findings) log(`${f.file}:${f.line}: ${c.name}: ${f.message}`);
       if (c.findings.length) error(`public-check ${c.name}: ${c.bad(c.findings.length)}`);

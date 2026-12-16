@@ -399,6 +399,17 @@ describe("public-check", () => {
       expect(res.status).toBe(1);
     });
 
+    it("reads an allow file in the tree for privacy, and skips it only for repository names", async () => {
+      const ws = repo({
+        "docker-bake.hcl": 'source = "https://github.com/pyck-ai/pyck"\n',
+        "allow.txt": "# for the host secret.pyck.cloud\ndocker-bake.hcl pyck-ai/pyck\n",
+      });
+      const res = await run(ws, ["--allow-file", "allow.txt"]);
+      expect(res.out).toContain("allow.txt:1: privacy: secret.pyck.cloud");
+      expect(res.out).not.toContain("public-repo: pyck-ai/pyck is not public");
+      expect(res.status).toBe(1);
+    });
+
     it("exits 2 for a missing allow file", async () => {
       const res = await run(repo({ "README.md": "# R\n" }), ["--allow-file", "nope.txt"]);
       expect(res.err).toContain('allow-file "nope.txt" is not a file');
@@ -624,6 +635,20 @@ describe("public-check", () => {
       expect(res.err).toContain("no text file to read");
       const skipped = await run(repo({ "a.md": "# A\n" }), ["--public-skip", "a.md"]);
       expect(skipped.status).toBe(2);
+    });
+
+    it("names each file that is not read for its size or content, and does not fail for it", async () => {
+      const ws = repo({
+        "README.md": "# R\n",
+        "blob.bin": "a\0b",
+        "big.txt": "x".repeat(5 * 1024 * 1024 + 1),
+      });
+      const res = await run(ws);
+      expect(res.out).toContain("public-check: big.txt not read: larger than 5 MiB");
+      expect(res.out).toContain("public-check: blob.bin not read: binary file");
+      expect(res.status).toBe(0);
+      const json = JSON.parse((await run(ws, ["--json"])).out);
+      expect(json.skipped.map((s: { file: string }) => s.file)).toEqual(["big.txt", "blob.bin"]);
     });
 
     it("reads an internal marker after an inline code span that starts with three backticks", async () => {

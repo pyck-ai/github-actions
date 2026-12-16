@@ -50,27 +50,37 @@ const underPrefix = (rel, prefix) => {
 
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 
-/** True when the file at `abs` is a regular text file of at most MAX_TEXT_BYTES: no NUL byte in its first 8 KiB. */
-function isTextFile(abs) {
+/**
+ * What the file at `abs` is: "text" (a regular file of at most MAX_TEXT_BYTES with no NUL byte in its first 8 KiB),
+ * "large", "binary", or "other" (a symlink, a folder, gone).
+ */
+function fileKind(abs) {
   const st = lstatSync(abs, { throwIfNoEntry: false });
-  if (!st?.isFile() || st.size > MAX_TEXT_BYTES) return false;
+  if (!st?.isFile()) return "other";
+  if (st.size > MAX_TEXT_BYTES) return "large";
   const fd = openSync(abs, "r");
   try {
     const head = Buffer.alloc(Math.min(8192, st.size));
     readSync(fd, head, 0, head.length, 0);
-    return !head.includes(0);
+    return head.includes(0) ? "binary" : "text";
   } finally {
     closeSync(fd);
   }
 }
 
+const SKIP_WHY = {
+  large: "larger than 5 MiB",
+  binary: "binary file (a NUL byte in the first 8 KiB)",
+};
+
 /**
  * The text files of the tree at `cwd`, relative to it, "/" separated, sorted, minus `exclude` (path prefixes). In a git
  * work tree root the files `git add -A` would publish (tracked and untracked, not ignored); elsewhere (no git, or a
  * folder below the root, which git may ignore or leave out) every file below `cwd`, skipping `.git` and
- * `node_modules`. Symlinks, files over 5 MiB and binary files are not read.
+ * `node_modules`. Symlinks, files over 5 MiB and binary files are not read; the last two are pushed to `skipped`
+ * as { file, why }, so a caller can say that a file was not read.
  */
-export function textFiles(cwd, exclude = []) {
+export function textFiles(cwd, exclude = [], skipped = []) {
   const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd });
   const isRoot =
     top.status === 0 && realpathSync(top.stdout.toString("utf8").trim()) === realpathSync(cwd);
@@ -96,14 +106,20 @@ export function textFiles(cwd, exclude = []) {
   }
   return [...new Set(files)]
     .filter((f) => !exclude.some((x) => underPrefix(f, x)))
-    .filter((f) => isTextFile(join(cwd, f)))
-    .sort();
+    .sort()
+    .filter((f) => {
+      const kind = fileKind(join(cwd, f));
+      if (SKIP_WHY[kind]) skipped.push({ file: f, why: SKIP_WHY[kind] });
+      return kind === "text";
+    });
 }
 
 // --------------------------------------------------------------- repository names
 
+// Also `repos/pyck-ai/<name>` (a `gh api` path), `repo:pyck-ai/<name>` (a search query) and `pkg:github/pyck-ai/<name>`
+// (a package URL).
 const REPO_URL =
-  /(?:github\.com[/:]|raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)pyck-ai\/([A-Za-z0-9._-]+)/gi;
+  /(?:github\.com[/:]|raw\.githubusercontent\.com\/|api\.github\.com\/repos\/|(?<![\w.-])repos\/|(?<![\w-])repo:|pkg:github\/)pyck-ai\/([A-Za-z0-9._-]+)/gi;
 // `pyck-ai/<name>` written bare, in prose, a comment or a `uses:` line. Not after a "/", a word character, ".", "-"
 // or "@": `ghcr.io/pyck-ai/image` is an image, `@pyck-ai/pkg` an npm scope, and a URL is read by REPO_URL.
 const BARE_REPO = /(?<![\w./@:-])pyck-ai\/([A-Za-z0-9][A-Za-z0-9._-]*)/gi;
@@ -129,7 +145,8 @@ const GO_COMMAND =
  * on the public mirror; when that lands, delete this function and its one call in `repoRefs`, and a Go module path
  * fails like any other reference to a private repository.
  *
- * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `git@`) and is no GitHub section
+ * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `//`, no `www.`, no `git@`: the text
+ * before `github.com` is empty or ends in whitespace, a quote, a backtick, a bracket, "=" or ","), and is no GitHub section
  * (`/blob/...`, `/pull/3`), and then in any file type when
  *   - a package stands below the repository root (`github.com/pyck-ai/<repo>/<package>`), or
  *   - the file is a Go file (`*.go`, go.mod, go.sum, go.work, go.work.sum) or a Go code-generation template
@@ -141,7 +158,7 @@ const GO_COMMAND =
  * `github.com/pyck-ai/<repo>` ("" or "/a/b").
  */
 export function isGoModulePath({ file, before, sub }) {
-  if (/(?:[a-z][a-z0-9+.-]*:\/\/|@)$/i.test(before)) return false;
+  if (!/(?:^|[\s"'`([{<=,;])$/.test(before)) return false;
   if (GITHUB_SECTIONS.has(sub.split("/")[1] ?? "")) return false;
   return sub !== "" || GO_FILES.test(file) || GO_COMMAND.test(before);
 }
@@ -265,7 +282,10 @@ export function parseRefAllow(text = "", source = "allow-file") {
  * `docsRoot` is the docs folder (absolute), `exclude` path prefixes that are not read, `known` the repositories
  * known to be public (lowercase names), `self` the "owner/name" of the repository checked (public by definition),
  * `allow` and `deny` the results of parsePrivacyAllow and parsePrivacyDeny. `refAllow` is the result of parseRefAllow
- * and `refAllowSource` the name of its file (for the `allow-unused` finding). `fetch` is injectable.
+ * and `refAllowSource` the name of its file (for the `allow-unused` finding). `refFile` is the allow file when it lies
+ * in the tree (relative, "/" separated): it names the references it allows, so only the repository-name rule skips
+ * it; every other rule reads it. `fetch` is injectable. `skipped` of the result lists the files not read for their
+ * size or content: [{ file, why }].
  */
 export async function scanRepository({
   cwd,
@@ -279,9 +299,11 @@ export async function scanRepository({
   deny = [],
   refAllow = [],
   refAllowSource = "allow-file",
+  refFile = "",
 }) {
   const pages = [];
-  const names = textFiles(cwd, exclude);
+  const skipped = [];
+  const names = textFiles(cwd, exclude, skipped);
   const cache = new Map();
   const info = (abs) => {
     if (!cache.has(abs)) {
@@ -356,7 +378,7 @@ export async function scanRepository({
         }
       }
     }
-    for (const { line, repo } of repoRefs(text, name)) {
+    for (const { line, repo } of name === refFile ? [] : repoRefs(text, name)) {
       if (!refs.has(repo)) refs.set(repo, []);
       refs.get(repo).push({ name, line });
     }
@@ -439,5 +461,5 @@ export async function scanRepository({
         `${n} file(s) below ${docsName}/ that docs-strip would delete. A file that is not Markdown stays in the public copy only when a public page links to it.`,
     });
   }
-  return { files: names.length, checks };
+  return { files: names.length, skipped, checks };
 }

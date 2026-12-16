@@ -394,6 +394,10 @@ export async function main({
     if (!existsSync(docsRoot) || !statSync(docsRoot).isDirectory()) {
       throw new UsageError(`docs-root ${opts.docsRoot} is not a folder in ${opts.dir}`);
     }
+    // A symlink in the middle of a longer docs-root (`a/docs`, `a` a link) would lead the deletes out of <dir>.
+    if (realpathSync(docsRoot) !== join(realpathSync(base), rel)) {
+      throw new UsageError(`docs-root ${opts.docsRoot} passes through a symlink`);
+    }
     const res = strip({ base, docsRoot });
     if (res.errors.length) {
       for (const line of res.errors) error(line);

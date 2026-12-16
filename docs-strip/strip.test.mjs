@@ -266,6 +266,20 @@ test("a symlinked page is deleted, never followed", async () => {
   }
 });
 
+test("a docs-root that passes through a symlink is refused, nothing outside is deleted", async () => {
+  const ws = workspace({ "real/docs/a.md": "# internal\n" });
+  try {
+    mkdirSync(join(ws, "tree"));
+    symlinkSync(join(ws, "real"), join(ws, "tree/a"));
+    const res = await run(join(ws, "tree"), [join(ws, "tree"), "--docs-root", "a/docs"]);
+    expect(res.status).toBe(2);
+    expect(res.err.join("\n")).toContain("passes through a symlink");
+    expect(existsSync(join(ws, "real/docs/a.md"))).toBe(true);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 test("--docs-root and the action inputs pick the docs folder", async () => {
   const ws = workspace({ "site/a.md": "# internal\n", "docs/b.md": "# internal\n" });
   try {

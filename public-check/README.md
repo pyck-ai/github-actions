@@ -77,7 +77,7 @@ The check is on when the repository is public, and off otherwise (it prints `pub
 
 ## What it checks
 
-It reads every text file of the tree: when `path` is the root of a git work tree, the files `git add -A` would publish (tracked and untracked, not ignored), otherwise (no git, or a folder below the root, which git may ignore) every file below `path` except `.git` and `node_modules`; minus `public-skip`. A run that reads no file at all (an empty folder, or everything skipped) exits 2: it proves nothing. Symlinks, binary files (a NUL byte in the first 8 KiB) and files over 5 MiB are not read. A finding is `file:line: <check>: <message>`, with `file` relative to `path`. There are three checks.
+It reads every text file of the tree: when `path` is the root of a git work tree, the files `git add -A` would publish (tracked and untracked, not ignored), otherwise (no git, or a folder below the root, which git may ignore) every file below `path` except `.git` and `node_modules`; minus `public-skip`. A run that reads no file at all (an empty folder, or everything skipped) exits 2: it proves nothing. Symlinks, binary files (a NUL byte in the first 8 KiB) and files over 5 MiB are not read; each binary or large file is named on one line (`public-check: <file> not read: <why>`, and `skipped` in `--json`), which is no failure. A finding is `file:line: <check>: <message>`, with `file` relative to `path`. There are three checks.
 
 **`public-repo`**
 
@@ -85,7 +85,7 @@ It reads every text file of the tree: when `path` is the root of a git work tree
 - **Other Markdown files.** A `README.md`, `AGENTS.md` or any Markdown file outside `docs-root` has no front matter to ask for. It is a finding only when it says `public: false` or `draft: true`, or has a malformed flag.
 - **Internal blocks.** Any marker of an internal block, in any Markdown file, is a finding. The stripper removes the blocks before a copy is published, so a repository that still holds one is not ready to be public. Markers inside a code fence are text. A malformed marker is a finding too.
 - **Links to internal pages.** A relative link from a Markdown file to a Markdown file that is a finding by the rules above is a finding. A link inside an internal block is no cover here: the block is itself a finding.
-- **References to private repositories, in every text file.** A pyck-ai repository is referenced by a URL (`github.com/pyck-ai/<repo>` over https or ssh, `raw.githubusercontent.com/pyck-ai/<repo>`, `api.github.com/repos/pyck-ai/<repo>`), by a git remote (`git@github.com:pyck-ai/<repo>.git`), or bare as `pyck-ai/<repo>` in prose, a comment, a `uses:` line or a configuration value. Code fences and comments are read like prose. `ghcr.io/pyck-ai/<image>` (an image) and `@pyck-ai/<package>` (an npm scope) are not references. A reference is a finding unless the repository is public. The repository itself (`GITHUB_REPOSITORY` or `--repo`) and the names in `public-repos` count as public without asking. Every other repository is asked once of `https://api.github.com/repos/pyck-ai/<repo>`, with the token and without it when the token is refused with 401. `private: false` is public; `private: true` and 404 (private or absent) are not. **Any other result, or no answer, is a finding that names `public-repos`**: the check denies when it is unsure and never retries. Two owner-approved exceptions, both named in the code and listed below: Go module paths and issue ids.
+- **References to private repositories, in every text file.** A pyck-ai repository is referenced by a URL (`github.com/pyck-ai/<repo>` over https or ssh, `raw.githubusercontent.com/pyck-ai/<repo>`, `api.github.com/repos/pyck-ai/<repo>`, `repos/pyck-ai/<repo>`, `repo:pyck-ai/<repo>`, `pkg:github/pyck-ai/<repo>`), by a git remote (`git@github.com:pyck-ai/<repo>.git`), or bare as `pyck-ai/<repo>` in prose, a comment, a `uses:` line or a configuration value. Code fences and comments are read like prose. `ghcr.io/pyck-ai/<image>` (an image) and `@pyck-ai/<package>` (an npm scope) are not references. A reference is a finding unless the repository is public. The repository itself (`GITHUB_REPOSITORY` or `--repo`) and the names in `public-repos` count as public without asking. Every other repository is asked once of `https://api.github.com/repos/pyck-ai/<repo>`, with the token and without it when the token is refused with 401. `private: false` is public; `private: true` and 404 (private or absent) are not. **Any other result, or no answer, is a finding that names `public-repos`**: the check denies when it is unsure and never retries. Two owner-approved exceptions, both named in the code and listed below: Go module paths and issue ids.
 
 **`privacy`** reads every text file for private names; the allow and deny lists apply as usual.
 
@@ -110,7 +110,7 @@ The exception is one function, `isGoModulePath` in `public-check/public-repo.mjs
 - the file is a Go file (`*.go`, `go.mod`, `go.sum`, `go.work`, `go.work.sum`) or a Go code-generation template (`*.tmpl`, `*.gotmpl`), where the repository root itself is exempt too;
 - `go run`, `go get`, `go install`, `go doc`, `go list`, `go build`, `go test`, `go tool`, `go vet`, `go generate`, `module`, `require` or `=>` stands before it.
 
-A URL with a scheme to a private repository (`https://github.com/pyck-ai/<repo>/blob/...`) is never exempt, in any file. A bare `pyck-ai/<repo>` (no `github.com/`) is not a Go module path and fails.
+A URL to a private repository (`https://github.com/pyck-ai/<repo>/blob/...`, also `//github.com/...` and `www.github.com/...`) is never exempt, in any file; only `github.com/...` at the start of a line or after whitespace, a quote or a bracket can be a module path. A bare `pyck-ai/<repo>` (no `github.com/`) is not a Go module path and fails.
 
 ### C: issue ids
 
@@ -128,7 +128,7 @@ docker-bake.hcl pyck-ai/<repo>
 - An entry exempts that reference in that file only, on every line of it. The same reference in another file is still a finding.
 - An entry that matched nothing is a finding itself (rule `allow-unused`, reported against the allow file), so a stale entry gets removed.
 - Only `private-repo` findings can be allowed. A host, address or environment name (`privacy`), an internal page or a repository the check cannot look up (`repo-unknown`) cannot.
-- An allow file inside the tree is not read as a text file (it names the references it allows).
+- An allow file inside the tree is read like any other file, except that its own lines are not a reference to a private repository (it names the references it allows): the privacy rules apply to it.
 - Each entry should carry a comment with the reason, and each is temporary: delete it when the reference goes.
 
 ## Output
@@ -142,6 +142,7 @@ With `--json` (input `json: "true"`) the only output is one JSON document on std
   "path": ".",
   "public": true,
   "files": 215,
+  "skipped": [{ "file": "logo.bin", "why": "binary file (a NUL byte in the first 8 KiB)" }],
   "findings": 2,
   "checks": [
     {
