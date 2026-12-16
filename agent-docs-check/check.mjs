@@ -237,7 +237,7 @@ function ignoredFiles(root, gitTree, files, git, ignoreName) {
 // -------------------------------------------------------------- text helpers
 
 function splitLines(text) {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   return lines;
 }

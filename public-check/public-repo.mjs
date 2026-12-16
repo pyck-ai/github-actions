@@ -146,7 +146,8 @@ const GO_COMMAND =
  * fails like any other reference to a private repository.
  *
  * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `//`, no `www.`, no `git@`: the text
- * before `github.com` is empty or ends in whitespace, a quote, a backtick, a bracket, "=" or ","), and is no GitHub section
+ * before `github.com` does not end in "/", "@", "." or ":"), outside Go files it also stands at a boundary (the text
+ * before is empty or ends in whitespace, a quote, a backtick, "(", "[", "{", "<", "=", "," or ";"), and is no GitHub section
  * (`/blob/...`, `/pull/3`), and then in any file type when
  *   - a package stands below the repository root (`github.com/pyck-ai/<repo>/<package>`), or
  *   - the file is a Go file (`*.go`, go.mod, go.sum, go.work, go.work.sum) or a Go code-generation template
@@ -158,7 +159,11 @@ const GO_COMMAND =
  * `github.com/pyck-ai/<repo>` ("" or "/a/b").
  */
 export function isGoModulePath({ file, before, sub }) {
-  if (!/(?:^|[\s"'`([{<=,;])$/.test(before)) return false;
+  // A URL form (`https://`, `//`, `www.`, `git@`, `git@host:`) is never a module path, in any file.
+  if (/[/@.:]$/.test(before)) return false;
+  // Outside Go files the path stands at a boundary. A Go file may glue it to a character: a protobuf descriptor in
+  // a `*.pb.go` writes the `go_package` option behind its length byte (`P\x01Z8github.com/...`).
+  if (!GO_FILES.test(file) && !/(?:^|[\s"'`([{<=,;])$/.test(before)) return false;
   if (GITHUB_SECTIONS.has(sub.split("/")[1] ?? "")) return false;
   return sub !== "" || GO_FILES.test(file) || GO_COMMAND.test(before);
 }

@@ -134,7 +134,16 @@ export async function main({
     if (!visibility.public) {
       out("public-check: not a public repository, nothing checked");
       if (opts.json) {
-        log(JSON.stringify({ path: opts.path, public: false, files: 0, findings: 0, checks: [] }));
+        log(
+          JSON.stringify({
+            path: opts.path,
+            public: false,
+            files: 0,
+            skipped: [],
+            findings: 0,
+            checks: [],
+          }),
+        );
       }
       return 0;
     }
@@ -173,6 +182,8 @@ export async function main({
       refFile,
     });
     if (res.files === 0) {
+      if (!opts.json)
+        for (const s of res.skipped) log(`public-check: ${s.file} not read: ${s.why}`);
       throw new UsageError(
         `no text file to read below ${opts.path} (an empty folder, or every file skipped): a check that read nothing proves nothing`,
       );

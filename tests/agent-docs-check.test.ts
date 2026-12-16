@@ -827,6 +827,18 @@ describe("agent-docs-check", () => {
     it("fails a plain http URL in an agent file", () =>
       expectFail("agent-url-http-fail", ["AGENTS.md:3", "agent-url: agent files contain no URLs"]));
     it("passes a URL inside inline code or a fence", () => expectPass("agent-url-code-pass"));
+    it("reads the fences of a CRLF file: a URL in one passes, a URL after it fails", async () => {
+      const { code, out } = await withFixture("agent-url-code-pass", async (dir) => {
+        const text =
+          "# Agents\n\n```sh\ncurl https://example.com/rules\n```\n\nSee https://example.com/x\n";
+        writeFileSync(join(dir, "AGENTS.md"), text.replace(/\n/g, "\r\n"));
+        const res = await runMain([dir]);
+        return { code: res.status, out: `${res.stdout}${res.stderr}` };
+      });
+      expect(out).toContain("AGENTS.md:7: agent-url");
+      expect(out).not.toContain("AGENTS.md:4:");
+      expect(code).toBe(1);
+    });
     it("fails a URL in a non-SKILL.md file of a top-level skills/<name>/ dir", () =>
       expectFail("skills-top-url-fail", [
         "skills/demo/guide.md:3: agent-url: agent files contain no URLs",

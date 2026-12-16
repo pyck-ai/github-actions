@@ -16,6 +16,8 @@ test("an underscore ends a host name: Markdown emphasis and a suffix do not hide
   expect(hits("see example-box.pyck.dev_x\n")).toEqual(["example-box.pyck.dev"]);
   expect(hits("*_docs.pyck.cloud_*\n")).toEqual([]);
   expect(hits("my_host.pyck.dev\n")).toEqual(["my_host.pyck.dev"]);
+  // The error domain stays no hit in emphasis.
+  expect(hits("_api.pyck.ai_ and _inventory.api.pyck.ai_\n")).toEqual([]);
 });
 
 test("internal-only hosts and cluster names are hits, public hosts and region codes are not", () => {

@@ -131,8 +131,9 @@ export function privacyHits(md, allow = parsePrivacyAllow(), deny = []) {
       // A name ending in .localhost is no host of ours, so it never matches OWN_DOMAIN.
       const own = OWN_DOMAIN.exec(name);
       // `_docs.pyck.cloud_` is an allowed host in emphasis; a leading "_" is part of a name only when the list says so.
-      const allowed = allow.hosts.has(name) || allow.hosts.has(name.replace(/^_+/, ""));
-      if (!own || name === own[1] || allowed || ERROR_DOMAIN.test(name)) continue;
+      const bare = name.replace(/^_+/, "");
+      const allowed = allow.hosts.has(name) || allow.hosts.has(bare);
+      if (!own || name === own[1] || allowed || ERROR_DOMAIN.test(bare)) continue;
       const env = ENV_LABEL.test(name.split(".")[0])
         ? `; a ${name.split(".")[0]}. sub-domain names an environment`
         : "";

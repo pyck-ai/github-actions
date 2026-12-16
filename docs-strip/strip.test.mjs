@@ -131,6 +131,17 @@ test("a block keeps the surrounding blank lines and a CRLF page", () => {
   );
 });
 
+test("a fence line may end in CR or hold U+2028, a block after it is still read", () => {
+  expect(
+    removeInternalBlocks(
+      "```\r\nx\r\n```\r\n<!-- internal -->\r\nb\r\n<!-- /internal -->\r\nc\r\n",
+    ),
+  ).toBe("```\r\nx\r\n```\r\nc\r\n");
+  expect(
+    removeInternalBlocks("```js\u2028x\n<!-- internal -->\nb\n<!-- /internal -->\n```\nc\n"),
+  ).toBe("```js\u2028x\n<!-- internal -->\nb\n<!-- /internal -->\n```\nc\n");
+});
+
 function workspace(files) {
   const ws = mkdtempSync(join(tmpdir(), "docs-strip-"));
   for (const [name, text] of Object.entries(files)) {

@@ -109,7 +109,7 @@ export const isPublished = (flags) => flags.public && !flags.draft;
 export function fenceReader() {
   let open = null; // { ch, len }
   return (line) => {
-    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const m = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line.replace(/\r$/, ""));
     if (!open) {
       if (!m || (m[1][0] === "`" && m[2].includes("`"))) return false;
       open = { ch: m[1][0], len: m[1].length };

@@ -122,6 +122,25 @@ test("a URL without a scheme that is still a URL is no module path", () => {
   expect(refs("github.com/pyck-ai/example-mono/lib/x\n", "a.yml")).toEqual([]);
 });
 
+test("a Go file may glue the module path to a character, a URL form still fails there", () => {
+  // protoc-gen-go writes the go_package option behind its length byte, a digit or a letter.
+  for (const len of ["8", "C"]) {
+    const line = `\t0x50, 0x01, 'P\\x01Z${len}github.com/pyck-ai/example-mono/api/v1;v1'\n`;
+    expect(refs(line, "api/v1/x.pb.go")).toEqual([]);
+  }
+  // Outside Go files the boundary still applies.
+  expect(refs("P\\x01Z8github.com/pyck-ai/example-mono/api/v1;v1\n", "a.yml")).toEqual([
+    "1:example-mono",
+  ]);
+  for (const url of [
+    "https://www.github.com/pyck-ai/example-mono/lib/x",
+    "//github.com/pyck-ai/example-mono/lib/x",
+    "git@github.com:pyck-ai/example-mono/lib/x",
+  ]) {
+    expect(refs(`// see ${url}\n`, "a.go")).toEqual(["1:example-mono"]);
+  }
+});
+
 test("a path, a search query and a package URL are references", () => {
   expect(refs("gh api repos/pyck-ai/example-a/pulls\n")).toEqual(["1:example-a"]);
   expect(refs("is:open repo:pyck-ai/example-b label:x\n")).toEqual(["1:example-b"]);
