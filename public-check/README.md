@@ -63,7 +63,7 @@ node public-check/check.mjs [path] --public-repo [--json]
 | `token`           | `GITHUB_TOKEN` env | empty   | Token for the GitHub API calls, which need only read access to public repository metadata. Empty means `GITHUB_TOKEN` or `GH_TOKEN` of the environment, then unauthenticated calls (which the API rate-limits: a refused call is a finding). |
 | `json`            | `--json`           | `false` | Print one JSON document instead of text lines. See [Output](#output).                                                                                                                                                                        |
 
-Exit codes: 0 nothing found (or the mode is off), 1 a finding, 2 a bad path, file or option.
+Exit codes: 0 nothing found (or the mode is off), 1 a finding, 2 a bad path, file or option, or no text file to read.
 
 ## When it runs
 
@@ -77,7 +77,7 @@ The check is on when the repository is public, and off otherwise (it prints `pub
 
 ## What it checks
 
-It reads every text file of the tree: in a git work tree the files `git add -A` would publish (tracked and untracked, not ignored), otherwise every file below `path` except `.git` and `node_modules`; minus `public-skip`. Symlinks, binary files (a NUL byte in the first 8 KiB) and files over 5 MiB are not read. A finding is `file:line: <check>: <message>`, with `file` relative to `path`. There are three checks.
+It reads every text file of the tree: when `path` is the root of a git work tree, the files `git add -A` would publish (tracked and untracked, not ignored), otherwise (no git, or a folder below the root, which git may ignore) every file below `path` except `.git` and `node_modules`; minus `public-skip`. A run that reads no file at all (an empty folder, or everything skipped) exits 2: it proves nothing. Symlinks, binary files (a NUL byte in the first 8 KiB) and files over 5 MiB are not read. A finding is `file:line: <check>: <message>`, with `file` relative to `path`. There are three checks.
 
 **`public-repo`**
 

@@ -411,7 +411,8 @@ describe("public-check", () => {
       const ws = repo({
         "README.md": "# R\nThe host secret-thing.pyck.cloud and pyck-prod-sample.\n",
         "docs/a.md": `${PUB}# A\nSee boss@pyck.cloud.\n`,
-        "deploy/values.yaml": "host: llm.pyck.dev\ncluster: eu-prod\nnode: box.tail1.ts.net\n",
+        "deploy/values.yaml":
+          "host: example-box.pyck.dev\ncluster: eu-example\nnode: box.tail1.ts.net\n",
       });
       const res = await run(ws);
       expect(res.out).toContain("README.md:2: privacy: secret-thing.pyck.cloud (host under");
@@ -419,8 +420,12 @@ describe("public-check", () => {
       expect(res.out).toContain(
         "docs/a.md:5: privacy: boss@pyck.cloud (email address at pyck.cloud",
       );
-      expect(res.out).toContain("deploy/values.yaml:1: privacy: llm.pyck.dev (host under pyck.dev");
-      expect(res.out).toContain("deploy/values.yaml:2: privacy: eu-prod (cluster or region name");
+      expect(res.out).toContain(
+        "deploy/values.yaml:1: privacy: example-box.pyck.dev (host under pyck.dev",
+      );
+      expect(res.out).toContain(
+        "deploy/values.yaml:2: privacy: eu-example (cluster or region name",
+      );
       expect(res.out).toContain(
         "deploy/values.yaml:3: privacy: box.tail1.ts.net (host on a tailnet",
       );
@@ -598,6 +603,37 @@ describe("public-check", () => {
       expect(clean).toMatchObject({ public: true, findings: 0 });
       const off = JSON.parse((await run(ws, ["--json"], {}, { "INPUT_REPO-VISIBILITY": "" })).out);
       expect(off.findings).toBe(0);
+    });
+  });
+
+  describe("files read", () => {
+    it("reads a tree in a folder that the enclosing git work tree ignores", async () => {
+      const ws = repo({
+        ".gitignore": "mirror/\n",
+        "mirror/README.md": "# R\nhost secret.pyck.cloud\n",
+      });
+      expect(spawnSync("git", ["init", "-q"], { cwd: ws }).status).toBe(0);
+      const res = await run(ws, ["mirror"]);
+      expect(res.out).toContain("README.md:2: privacy: secret.pyck.cloud");
+      expect(res.status).toBe(1);
+    });
+
+    it("exits 2 when no text file was read", async () => {
+      const res = await run(repo({}));
+      expect(res.status).toBe(2);
+      expect(res.err).toContain("no text file to read");
+      const skipped = await run(repo({ "a.md": "# A\n" }), ["--public-skip", "a.md"]);
+      expect(skipped.status).toBe(2);
+    });
+
+    it("reads an internal marker after an inline code span that starts with three backticks", async () => {
+      const ws = repo({
+        "docs/a.md": `${PUB}\`\`\`kubectl get pods\`\`\` lists the pods.\n<!-- internal -->\nx\n<!-- /internal -->\n`,
+      });
+      const res = await run(ws);
+      expect(res.out).toContain("docs/a.md:5: public-repo: internal marker");
+      expect(res.out).toContain("docs/a.md:7: public-repo: internal marker");
+      expect(res.status).toBe(1);
     });
   });
 

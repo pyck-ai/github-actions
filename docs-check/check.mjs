@@ -41,7 +41,13 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { UsageError, internalBlocks, pageFlags, relativeLinks } from "../docs-strip/strip.mjs";
+import {
+  UsageError,
+  fenceReader,
+  internalBlocks,
+  pageFlags,
+  relativeLinks,
+} from "../docs-strip/strip.mjs";
 import {
   checkPrivacy,
   escapeWord,
@@ -145,15 +151,9 @@ export function entries(md) {
       i = end + 1;
     }
   }
-  let fence = null;
+  const inFence = fenceReader();
   for (; i < lines.length; i++) {
-    const f = lines[i].match(/^ {0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence) continue;
+    if (inFence(lines[i])) continue;
     const h = lines[i].match(/^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/);
     if (h && h[1]) out.push({ line: i + 1, text: h[1] });
   }
@@ -219,15 +219,9 @@ const DASH_NAME = { "\u2013": "en dash (U+2013)", "\u2014": "em dash (U+2014)" }
  */
 export function dashHits(md) {
   const out = [];
-  let fence = null;
+  const inFence = fenceReader();
   md.split(/\r?\n/).forEach((text, n) => {
-    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      return;
-    }
-    if (fence) return;
+    if (inFence(text)) return;
     const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
     for (const m of plain.matchAll(DASH)) out.push({ line: n + 1, name: DASH_NAME[m[0]] });
   });
@@ -279,15 +273,9 @@ export function sourceLinks(md, { repo = "" } = {}) {
       `https?://github\\.com/${escapeRe(repo)}(?![\\w.-])/blob/([^\\s)"'<>\`#?]+)`,
       "gi",
     );
-    let fence = null;
+    const inFence = fenceReader();
     md.split(/\r?\n/).forEach((text, n) => {
-      const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (f) {
-        if (!fence) fence = f[1];
-        else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-        return;
-      }
-      if (fence) return;
+      if (inFence(text)) return;
       const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
       for (const m of plain.matchAll(url)) {
         if (isSourceTarget(m[1])) out.push({ line: n + 1, target: m[0] });
@@ -336,15 +324,9 @@ export function selfLinks(md, { repo, file, root }) {
     "gi",
   );
   const out = [];
-  let fence = null;
+  const inFence = fenceReader();
   md.split(/\r?\n/).forEach((text, n) => {
-    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      return;
-    }
-    if (fence) return;
+    if (inFence(text)) return;
     const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
     for (const m of plain.matchAll(url)) {
       const [, kind, rest, anchor = ""] = m;

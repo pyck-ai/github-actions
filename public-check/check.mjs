@@ -171,6 +171,11 @@ export async function main({
       refAllow,
       refAllowSource: opts.allowFile,
     });
+    if (res.files === 0) {
+      throw new UsageError(
+        `no text file to read below ${opts.path} (an empty folder, or every file skipped): a check that read nothing proves nothing`,
+      );
+    }
     const total = res.checks.reduce((n, c) => n + c.findings.length, 0);
     if (opts.json) {
       log(

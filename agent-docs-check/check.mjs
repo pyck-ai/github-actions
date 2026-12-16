@@ -21,6 +21,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { fenceReader } from "../docs-strip/strip.mjs";
 
 const LIMITS = {
   repo: { rootLines: 60, rootBytes: 4096 },
@@ -243,22 +244,8 @@ function splitLines(text) {
 
 /** Lines annotated with whether they sit inside a fenced code block. */
 function annotateFences(lines) {
-  let fence = null; // { ch, len }
-  return lines.map((text, i) => {
-    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
-    let inFence = fence !== null;
-    if (m) {
-      const marker = m[1];
-      if (fence === null) {
-        fence = { ch: marker[0], len: marker.length };
-        inFence = true;
-      } else if (marker[0] === fence.ch && marker.length >= fence.len && m[2].trim() === "") {
-        fence = null;
-        inFence = true; // the closing line itself is still fence
-      }
-    }
-    return { line: i + 1, text, inFence };
-  });
+  const inFence = fenceReader(); // true for the opening and closing line too
+  return lines.map((text, i) => ({ line: i + 1, text, inFence: inFence(text) }));
 }
 
 const blankInlineCode = (s) => s.replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length));

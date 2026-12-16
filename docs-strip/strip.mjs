@@ -96,6 +96,30 @@ export function pageFlags(md) {
 /** True for a page that the public copy keeps: `public: true` and not `draft: true`. */
 export const isPublished = (flags) => flags.public && !flags.draft;
 
+// ----------------------------------------------------------------- fences
+
+/**
+ * A reader of fenced code blocks, CommonMark rules, one copy for docs-strip, docs-check and public-check. Call the
+ * returned function with each line in order; it is true for a line that opens, closes or sits inside a fence. An
+ * opening fence is up to 3 spaces and 3 or more backticks or tildes; the info string of a backtick fence holds no
+ * backtick, so "```kubectl get pods``` lists the pods" is inline code, not a fence. A closing fence uses the same
+ * character, is at least as long as the opening one and is followed only by spaces or tabs: "```yaml" inside a fence
+ * does not close it. An unclosed fence runs to the end of the file.
+ */
+export function fenceReader() {
+  let open = null; // { ch, len }
+  return (line) => {
+    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!open) {
+      if (!m || (m[1][0] === "`" && m[2].includes("`"))) return false;
+      open = { ch: m[1][0], len: m[1].length };
+      return true;
+    }
+    if (m && m[1][0] === open.ch && m[1].length >= open.len && /^[ \t]*$/.test(m[2])) open = null;
+    return true;
+  };
+}
+
 // ------------------------------------------------------------ internal blocks
 
 const MARKER = /<!--\s*\/?\s*internal\s*-->/i;
@@ -114,15 +138,9 @@ export function internalBlocks(md) {
   const markers = [];
   const errors = [];
   let open = 0;
-  let fence = null;
+  const inFence = fenceReader();
   for (let i = frontMatterEnd(lines) + 1; i < lines.length; i++) {
-    const f = lines[i].match(/^ {0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence || !MARKER.test(lines[i])) continue;
+    if (inFence(lines[i]) || !MARKER.test(lines[i])) continue;
     markers.push(i + 1);
     const alone = MARKER_LINE.exec(lines[i]);
     if (!alone) {
@@ -190,15 +208,9 @@ export function pageFiles(dir, rel = "") {
  */
 export function relativeLinks(md) {
   const out = [];
-  let fence = null;
+  const inFence = fenceReader();
   md.split(/\r?\n/).forEach((text, n) => {
-    const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      return;
-    }
-    if (fence) return;
+    if (inFence(text)) return;
     const plain = text.replace(/`+[^`]*`+/g, (s) => " ".repeat(s.length));
     const raw = [...plain.matchAll(/\]\(\s*(<[^>]*>|[^\s)]*)/g)].map((m) => m[1]);
     const def = plain.match(/^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/);

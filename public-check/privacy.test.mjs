@@ -12,13 +12,13 @@ test("docs.pyck.cloud is a public host, also inside a percent-escaped URL", () =
 
 test("internal-only hosts and cluster names are hits, public hosts and region codes are not", () => {
   const hits = (text) => privacyHits(text).map((h) => h.match);
-  expect(hits("call https://llm.pyck.dev/v1 and box.tail1234.ts.net\n")).toEqual([
-    "llm.pyck.dev",
+  expect(hits("call https://example-box.pyck.dev/v1 and box.tail1234.ts.net\n")).toEqual([
+    "example-box.pyck.dev",
     "box.tail1234.ts.net",
   ]);
-  expect(hits("cluster eu-prod and pyck-prod-sample, region eu-west-1\n")).toEqual([
+  expect(hits("cluster eu-example and pyck-prod-sample, region eu-west-1\n")).toEqual([
     "pyck-prod-sample",
-    "eu-prod",
+    "eu-example",
   ]);
   expect(hits("docs.pyck.cloud and support@pyck.io\n")).toEqual([]);
 });

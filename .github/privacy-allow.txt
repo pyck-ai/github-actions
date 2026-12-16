@@ -1,6 +1,6 @@
 # Example names that docs-check/README.md uses to explain the privacy check.
-# This repository is public, so docs-check runs with --public-repo and reads
-# every Markdown file; these are made-up examples, not real hosts or clusters.
+# This repository is public, so public-check runs with --public-repo and reads
+# every text file; these are made-up examples, not real hosts or clusters.
 a.b.api.pyck.ai
 x.pyck.cloud
 y.x.pyck.cloud

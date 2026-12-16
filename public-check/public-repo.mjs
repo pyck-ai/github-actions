@@ -21,6 +21,7 @@ import {
   readSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -65,16 +66,22 @@ function isTextFile(abs) {
 
 /**
  * The text files of the tree at `cwd`, relative to it, "/" separated, sorted, minus `exclude` (path prefixes). In a git
- * work tree the files `git add -A` would publish (tracked and untracked, not ignored); elsewhere every file below
- * `cwd`, skipping `.git` and `node_modules`. Symlinks, files over 5 MiB and binary files are not read.
+ * work tree root the files `git add -A` would publish (tracked and untracked, not ignored); elsewhere (no git, or a
+ * folder below the root, which git may ignore or leave out) every file below `cwd`, skipping `.git` and
+ * `node_modules`. Symlinks, files over 5 MiB and binary files are not read.
  */
 export function textFiles(cwd, exclude = []) {
-  const ls = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-    cwd,
-    maxBuffer: 256 * 1024 * 1024,
-  });
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd });
+  const isRoot =
+    top.status === 0 && realpathSync(top.stdout.toString("utf8").trim()) === realpathSync(cwd);
+  const ls = isRoot
+    ? spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+        cwd,
+        maxBuffer: 256 * 1024 * 1024,
+      })
+    : null;
   let files;
-  if (ls.status === 0) files = ls.stdout.toString("utf8").split("\0").filter(Boolean);
+  if (ls?.status === 0) files = ls.stdout.toString("utf8").split("\0").filter(Boolean);
   else {
     files = [];
     const walk = (rel) => {

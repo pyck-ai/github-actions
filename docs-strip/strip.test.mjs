@@ -75,6 +75,33 @@ test("a block is found, markers in a code fence are text", () => {
   expect(removeInternalBlocks(md)).toBe("a\n```\n<!-- internal -->\n```\n");
 });
 
+test("inline code that starts with three backticks opens no fence", () => {
+  const md =
+    "---\npublic: true\n---\n```kubectl get pods``` lists the pods.\n<!-- internal -->\nsecret\n<!-- /internal -->\nend\n";
+  expect(internalBlocks(md)).toEqual({
+    blocks: [{ open: 5, close: 7 }],
+    markers: [5, 7],
+    errors: [],
+  });
+  expect(removeInternalBlocks(md)).toBe(
+    "---\npublic: true\n---\n```kubectl get pods``` lists the pods.\nend\n",
+  );
+});
+
+test("an info string inside an open fence does not close it, a longer or equal bare fence does", () => {
+  const md =
+    "````\n```yaml\n<!-- internal -->\n```\n<!-- internal -->\n````\n<!-- internal -->\nx\n<!-- /internal -->\n";
+  expect(internalBlocks(md)).toEqual({
+    blocks: [{ open: 7, close: 9 }],
+    markers: [7, 9],
+    errors: [],
+  });
+  expect(internalBlocks("```\n```yaml\n<!-- internal -->\n```\n").markers).toEqual([]);
+  expect(internalBlocks("~~~\n```\n<!-- internal -->\n~~~  \n<!-- internal -->\n").markers).toEqual(
+    [5],
+  );
+});
+
 test("marker whitespace and a tilde fence", () => {
   const md = "  <!--internal-->  \nx\n\t<!--  /internal  -->\n~~~\n<!-- /internal -->\n~~~\n";
   expect(internalBlocks(md).errors).toEqual([]);
