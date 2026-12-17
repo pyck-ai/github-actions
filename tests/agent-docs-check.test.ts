@@ -839,6 +839,24 @@ describe("agent-docs-check", () => {
       expect(out).not.toContain("AGENTS.md:4:");
       expect(code).toBe(1);
     });
+    it("--fix inserts a missing TOC into a CRLF file and keeps its line endings", async () => {
+      const lf = "# Guide\n\nIntro.\n\n## Alpha\n\n## Beta\n";
+      const { fixedText, out, code } = await withFixture("agent-url-code-pass", async (dir) => {
+        mkdirSync(join(dir, "docs"), { recursive: true });
+        writeFileSync(join(dir, "docs/guide.md"), lf.replace(/\n/g, "\r\n"));
+        const res = await runMain([dir, "--fix"]);
+        return {
+          fixedText: readFileSync(join(dir, "docs/guide.md"), "utf8"),
+          out: `${res.stdout}${res.stderr}`,
+          code: res.status,
+        };
+      });
+      expect(out).toContain("guide.md");
+      expect(fixedText).toContain("<!-- toc");
+      expect(fixedText).toContain("- [Alpha](#alpha)\r\n- [Beta](#beta)");
+      expect(fixedText.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
+      expect(code).toBe(0);
+    });
     it("fails a URL in a non-SKILL.md file of a top-level skills/<name>/ dir", () =>
       expectFail("skills-top-url-fail", [
         "skills/demo/guide.md:3: agent-url: agent files contain no URLs",
