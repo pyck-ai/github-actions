@@ -141,6 +141,35 @@ test("a Go file may glue the module path to a character, a URL form still fails 
   }
 });
 
+test("a glued ., /, : or @ before the path is a URL form outside a descriptor", () => {
+  for (const glue of [".", "/", ":", "@"]) {
+    const line = `x${glue}github.com/pyck-ai/example-mono/api/v1;v1\n`;
+    expect(refs(line, "a.yml")).toEqual(["1:example-mono"]);
+    expect(refs(line, "a.go")).toEqual(["1:example-mono"]);
+    expect(refs(line, "api/v1/x.pb.go")).toEqual(["1:example-mono"]);
+  }
+});
+
+test("a descriptor length byte of ., /, : or @ is no URL form in a .pb.go file", () => {
+  // The byte before go_package is the length of the option string: 46, 47, 58 and 64 print as . / : @.
+  for (const len of [".", "/", ":", "@"]) {
+    const line = `\t0x50, 0x01, 'P\\x01Z${len}github.com/pyck-ai/example-mono/api/v1;v1'\n`;
+    expect(refs(line, "api/v1/x.pb.go")).toEqual([]);
+    // Only a .pb.go file carries a descriptor.
+    expect(refs(line, "api/v1/x.go")).toEqual(["1:example-mono"]);
+    expect(refs(line, "a.yml")).toEqual(["1:example-mono"]);
+  }
+  // A real URL stays a finding in a .pb.go file, also one that has a user part.
+  for (const url of [
+    "https://x@github.com/pyck-ai/example-mono/pkg",
+    "https://github.com/pyck-ai/example-mono/pkg",
+    "git@github.com:pyck-ai/example-mono/pkg",
+    "x@github.com/pyck-ai/example-mono/pkg",
+  ]) {
+    expect(refs(`// see ${url}\n`, "api/v1/x.pb.go")).toEqual(["1:example-mono"]);
+  }
+});
+
 test("a path, a search query and a package URL are references", () => {
   expect(refs("gh api repos/pyck-ai/example-a/pulls\n")).toEqual(["1:example-a"]);
   expect(refs("is:open repo:pyck-ai/example-b label:x\n")).toEqual(["1:example-b"]);
