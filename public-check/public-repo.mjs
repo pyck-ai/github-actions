@@ -132,6 +132,8 @@ const GITHUB_SECTIONS = new Set(
 );
 
 const GO_FILES = /(?:^|\/)(?:go\.mod|go\.sum|go\.work|go\.work\.sum)$|\.go$|\.(?:tmpl|gotmpl)$/;
+// A protoc-generated Go file, whose raw descriptor holds the `go_package` option.
+const PB_GO = /\.pb\.go$/;
 // What stands before a Go package or module path in a command or a go.mod line.
 const GO_COMMAND =
   /(?:\bgo\s+(?:run|get|install|doc|list|build|test|tool|vet|generate)\s+(?:-\S+\s+)*|\b(?:module|require)\s+|=>\s*)$/;
@@ -146,7 +148,8 @@ const GO_COMMAND =
  * fails like any other reference to a private repository.
  *
  * Narrow on purpose. The path is exempt only when it is not a URL (no scheme, no `//`, no `www.`, no `git@`: the text
- * before `github.com` does not end in "/", "@", "." or ":"), outside Go files it also stands at a boundary (the text
+ * before `github.com` does not end in "/", "@", "." or ":", except `Z<byte>` in a `*.pb.go` file, the length byte
+ * of a protobuf descriptor, and not after a `://`), outside Go files it also stands at a boundary (the text
  * before is empty or ends in whitespace, a quote, a backtick, "(", "[", "{", "<", "=", "," or ";"), and is no GitHub section
  * (`/blob/...`, `/pull/3`), and then in any file type when
  *   - a package stands below the repository root (`github.com/pyck-ai/<repo>/<package>`), or
@@ -159,10 +162,14 @@ const GO_COMMAND =
  * `github.com/pyck-ai/<repo>` ("" or "/a/b").
  */
 export function isGoModulePath({ file, before, sub }) {
-  // A URL form (`https://`, `//`, `www.`, `git@`, `git@host:`) is never a module path, in any file.
-  if (/[/@.:]$/.test(before)) return false;
+  // A URL form (`https://`, `//`, `www.`, `git@`, `git@host:`) is never a module path, in any file. The one
+  // exception is the length byte of a `*.pb.go` descriptor, `Z<byte>github.com/...`, which prints as "." "/" ":"
+  // or "@" for a length of 46, 47, 58 or 64. A `://` earlier on the line keeps `https://xZ@github.com/...` a URL.
+  const descriptor = PB_GO.test(file) && /Z.$/.test(before) && !/:\/\/\S*$/.test(before);
+  if (!descriptor && /[/@.:]$/.test(before)) return false;
   // Outside Go files the path stands at a boundary. A Go file may glue it to a character: a protobuf descriptor in
-  // a `*.pb.go` writes the `go_package` option behind its length byte (`P\x01Z8github.com/...`).
+  // a `*.pb.go` writes the `go_package` option behind its length byte (`P\x01Z8github.com/...`, the byte may be
+  // "." "/" ":" or "@" too, see above).
   if (!GO_FILES.test(file) && !/(?:^|[\s"'`([{<=,;])$/.test(before)) return false;
   if (GITHUB_SECTIONS.has(sub.split("/")[1] ?? "")) return false;
   return sub !== "" || GO_FILES.test(file) || GO_COMMAND.test(before);
