@@ -590,7 +590,9 @@ const tocItems = (sections) => sections.map((s) => `- [${s.text}](#${s.anchor})`
 function fixToc(root, rel) {
   const abs = join(root, rel);
   const raw = readFileSync(abs, "utf8");
-  let lines = raw.split("\n");
+  // Read lines as the check does (CR cut), and write the file's own line ending back.
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  let lines = raw.split(/\r?\n/);
 
   // 1. Remove a legacy "Contents" comment, and one blank line after it.
   const legacy = analyzeToc(lines, parseFrontmatter(lines)).problems.find(
@@ -631,7 +633,7 @@ function fixToc(root, rel) {
     ];
   }
 
-  const out = lines.join("\n");
+  const out = lines.join(eol);
   if (out === raw) return false;
   writeFileSync(abs, out);
   return true;
