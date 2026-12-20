@@ -232,9 +232,10 @@ export function readInputs(env) {
  * Commit the staged changes on top of HEAD. A transient failure (HTTP 499,
  * 500, 502, 503, 504 or a network error) is retried, up to MAX_ATTEMPTS
  * attempts. Between attempts it waits the response's `retry-after` (at most
- * MAX_RETRY_AFTER_MS) when there is one, otherwise BACKOFF_BASE_MS doubled each
- * time (2 s, then 4 s). GraphQL errors, the request timeout and other 4xx are
- * not retried.
+ * MAX_RETRY_AFTER_MS) when there is one, but never less than the backoff,
+ * BACKOFF_BASE_MS doubled each time (2 s, then 4 s). GraphQL errors, the
+ * request timeout and other 4xx are not retried; when one ends the run after a
+ * transient failure, the error names the earlier attempts.
  *
  * Retrying cannot commit twice: every attempt sends the same expectedHeadOid,
  * so if an earlier attempt landed server side, the next one is refused as
@@ -285,9 +286,11 @@ export async function run({ inputs, git, fetch, log, sleep = realSleep }) {
     token: inputs.token,
     variables,
   });
+  let exhausted = false;
   while (result.kind === "transient") {
     failed.push(`attempt ${failed.length + 1} failed (${result.label})`);
     if (failed.length === MAX_ATTEMPTS) {
+      exhausted = true;
       result = {
         kind: "error",
         message:
@@ -297,7 +300,8 @@ export async function run({ inputs, git, fetch, log, sleep = realSleep }) {
       };
       break;
     }
-    const wait = result.retryAfterMs ?? BACKOFF_BASE_MS * 2 ** (failed.length - 1);
+    const backoff = BACKOFF_BASE_MS * 2 ** (failed.length - 1);
+    const wait = Math.max(result.retryAfterMs ?? 0, backoff);
     log(
       `attempt ${failed.length} of ${MAX_ATTEMPTS} failed (${result.label}); retrying in ${wait / 1000} s`,
     );
@@ -331,6 +335,15 @@ export async function run({ inputs, git, fetch, log, sleep = realSleep }) {
         `branch ${inputs.branch} moved since the checkout: it no longer points to ${expectedHeadOid}. ` +
         `Nothing was committed; rerun the job to pick up the new ${inputs.branch}. ` +
         `GitHub said: ${truncate(result.message)}`,
+    };
+  }
+  if (failed.length > 0 && !exhausted) {
+    return {
+      outputs,
+      error:
+        `${failed.join(", ")}, then ${result.message}. An earlier attempt may have landed. ` +
+        `Rerun the job: if the commit is there, the rerun finds nothing staged and runs the ` +
+        `later steps; if not, it commits again.`,
     };
   }
   return { outputs, error: result.message };

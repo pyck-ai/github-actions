@@ -409,16 +409,41 @@ describe("run", () => {
       expect(s.logs.filter((l) => l.startsWith("attempt "))).toHaveLength(2);
     });
 
-    it("waits the retry-after seconds instead of the backoff", async () => {
+    it("waits the retry-after seconds when they exceed the backoff", async () => {
       const s = retrying([
         { status: 503, body: "", headers: { "retry-after": "7" } },
+        { status: 502, body: "", headers: { "retry-after": "5" } },
+        ok,
+      ]);
+      const r = await s.go();
+      expect(r.error).toBeUndefined();
+      expect(s.sleeps).toEqual([7000, 5000]);
+      expect(s.logs[1]).toContain("retrying in 7 s");
+    });
+
+    it("never waits less than the backoff, even for retry-after: 0", async () => {
+      const s = retrying([
+        { status: 503, body: "", headers: { "retry-after": "0" } },
         { status: 502, body: "", headers: { "retry-after": "1" } },
         ok,
       ]);
       const r = await s.go();
       expect(r.error).toBeUndefined();
-      expect(s.sleeps).toEqual([7000, 1000]);
-      expect(s.logs[1]).toContain("retrying in 7 s");
+      expect(s.sleeps).toEqual([2000, 4000]);
+    });
+
+    it("keeps the earlier attempts in the error when a non-transient failure ends the run", async () => {
+      const s = retrying([
+        { status: 502, body: "" },
+        { status: 401, body: "bad credentials" },
+      ]);
+      const r = await s.go();
+      expect(r.outputs).toEqual({ sha: "", url: "", committed: false, stale: false });
+      expect(r.error).toContain("attempt 1 failed (HTTP 502)");
+      expect(r.error).toContain("HTTP 401: bad credentials");
+      expect(r.error).toContain("An earlier attempt may have landed");
+      expect(r.error).toContain("Rerun the job");
+      expect(s.f.requests).toHaveLength(2);
     });
 
     it("caps the retry-after at 60 s and ignores one that is not a number of seconds", async () => {
