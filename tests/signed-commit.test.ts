@@ -13,8 +13,8 @@ import {
   run,
 } from "../signed-commit/commit.mjs";
 
-// The module takes git, fetch and the log as arguments, so
-// these tests run without git or a network. The child-process test at the end
+// The module takes git, fetch, the log and sleep as arguments, so
+// these tests run without git, a network or a wait. The child-process test at the end
 // runs the real entry point against a temp repository to cover `execGit`.
 
 const STALE_MESSAGE = 'Expected branch to point to "abc" but it did not.  Pull and try again.';
@@ -66,9 +66,10 @@ type Payload = {
   };
 };
 
-type Responder = (init: { body: string }) => { status: number; body: string };
+type Reply = { status: number; body: string; headers?: Record<string, string> };
+type Responder = (init: { body: string }) => Reply;
 
-function fakeFetch(responses: Responder[] | { status: number; body: string }[]) {
+function fakeFetch(responses: Responder[] | Reply[]) {
   const requests: { url: string; headers: Record<string, string>; payload: Payload }[] = [];
   const fetch = (async (url: string, init: { body: string; headers: Record<string, string> }) => {
     requests.push({ url, headers: init.headers, payload: JSON.parse(init.body) });
@@ -77,13 +78,12 @@ function fakeFetch(responses: Responder[] | { status: number; body: string }[]) 
     return {
       ok: r!.status >= 200 && r!.status < 300,
       status: r!.status,
+      headers: { get: (name: string) => r!.headers?.[name.toLowerCase()] ?? null },
       text: async () => r!.body,
     };
   }) as unknown as typeof globalThis.fetch;
   return { fetch, requests };
 }
-
-const noSleep = async () => {};
 
 const one: Staged = [{ status: "M", path: "app/values.yaml", content: "tag: 1\n" }];
 
@@ -254,20 +254,30 @@ describe("readInputs", () => {
 });
 
 describe("run", () => {
-  function setup(opts: { staged: Staged; response: { status: number; body: string } }) {
-    const g = fakeGit(opts.staged);
-    const f = fakeFetch([opts.response]);
+  /** `responses` are answered in order; the last one repeats. A responder may throw. */
+  function setup(opts: { staged?: Staged; responses: Responder[] | Reply[] }) {
+    const g = fakeGit(opts.staged ?? one);
+    const f = fakeFetch(opts.responses);
     const logs: string[] = [];
+    const sleeps: number[] = [];
     const go = () =>
-      run({ inputs, git: g.git, fetch: f.fetch, log: (line) => logs.push(line), sleep: noSleep });
-    return { go, g, f, logs };
+      run({
+        inputs,
+        git: g.git,
+        fetch: f.fetch,
+        log: (line) => logs.push(line),
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      });
+    return { go, g, f, logs, sleeps };
   }
 
   const stale = { status: 200, body: errBody(STALE_MESSAGE) };
   const ok = { status: 200, body: okBody("new1") };
 
   it("commits the staged changes on top of HEAD", async () => {
-    const s = setup({ staged: one, response: ok });
+    const s = setup({ responses: [ok] });
     const r = await s.go();
     expect(r.error).toBeUndefined();
     expect(r.outputs).toEqual({
@@ -289,7 +299,7 @@ describe("run", () => {
   });
 
   it("sends nothing and reports committed=false when nothing is staged", async () => {
-    const s = setup({ staged: [], response: ok });
+    const s = setup({ staged: [], responses: [ok] });
     const r = await s.go();
     expect(r.error).toBeUndefined();
     expect(r.outputs).toEqual({ sha: "", url: "", committed: false, stale: false });
@@ -298,7 +308,7 @@ describe("run", () => {
   });
 
   it("fails with stale=true when the branch moved, after a single request", async () => {
-    const s = setup({ staged: one, response: stale });
+    const s = setup({ responses: [stale] });
     const r = await s.go();
     expect(r.outputs).toEqual({ sha: "", url: "", committed: false, stale: true });
     expect(r.error).toContain("branch main moved since the checkout");
@@ -310,8 +320,7 @@ describe("run", () => {
 
   it("fails with stale=false on another GraphQL error", async () => {
     const s = setup({
-      staged: one,
-      response: { status: 200, body: errBody("Resource not accessible by integration") },
+      responses: [{ status: 200, body: errBody("Resource not accessible by integration") }],
     });
     const r = await s.go();
     expect(r.outputs).toMatchObject({ committed: false, stale: false });
@@ -320,92 +329,106 @@ describe("run", () => {
   });
 
   it("fails with a truncated body on an HTTP error", async () => {
-    const s = setup({ staged: one, response: { status: 502, body: "x".repeat(5000) } });
+    const s = setup({ responses: [{ status: 502, body: "x".repeat(5000) }] });
     const r = await s.go();
     expect(r.outputs.stale).toBe(false);
-    expect(r.error).toMatch(/^HTTP 502: x+\.\.\. \(after 3 attempts\)$/);
-    expect(r.error!.length).toBeLessThan(2100);
+    expect(r.error).toMatch(/^HTTP 502: x+\.\.\. \(after 3 attempts\)\. /);
+    expect(r.error!.length).toBeLessThan(2400);
   });
 
   it("reports a failing fetch as a failed request, not a crash", async () => {
-    const r = await run({
-      inputs,
-      git: fakeGit(one).git,
-      fetch: (async () => {
-        throw new Error("connect ECONNREFUSED");
-      }) as unknown as typeof globalThis.fetch,
-      log: () => {},
-      sleep: noSleep,
+    const s = setup({
+      responses: [
+        () => {
+          throw new Error("connect ECONNREFUSED");
+        },
+      ],
     });
+    const r = await s.go();
     expect(r.error).toContain("request failed: connect ECONNREFUSED");
     expect(r.error).toContain("after 3 attempts");
   });
 
   it("does not retry the request timeout", async () => {
-    let calls = 0;
-    const r = await run({
-      inputs,
-      git: fakeGit(one).git,
-      fetch: (async () => {
-        calls += 1;
-        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-      }) as unknown as typeof globalThis.fetch,
-      log: () => {},
-      sleep: noSleep,
+    const s = setup({
+      responses: [
+        () => {
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        },
+      ],
     });
-    expect(calls).toBe(1);
+    const r = await s.go();
+    expect(s.f.requests).toHaveLength(1);
+    expect(s.sleeps).toEqual([]);
     expect(r.error).toContain("request failed");
     expect(r.error).not.toContain("attempts");
   });
 
   describe("retry", () => {
-    function retrying(responses: { status: number; body: string }[]) {
-      const f = fakeFetch(responses);
-      const logs: string[] = [];
-      const sleeps: number[] = [];
-      const go = () =>
-        run({
-          inputs,
-          git: fakeGit(one).git,
-          fetch: f.fetch,
-          log: (line) => logs.push(line),
-          sleep: async (ms) => {
-            sleeps.push(ms);
-          },
-        });
-      return { go, f, logs, sleeps };
-    }
+    const retrying = (responses: (Reply | Responder)[]) =>
+      setup({ responses: responses as Reply[] });
 
-    it("commits after a 499, with the same head, one log line and a 2 s wait", async () => {
-      const s = retrying([{ status: 499, body: "" }, ok]);
-      const r = await s.go();
-      expect(r.error).toBeUndefined();
-      expect(r.outputs).toMatchObject({ sha: "new1", committed: true, stale: false });
-      expect(s.f.requests).toHaveLength(2);
-      expect(s.f.requests.map((q) => q.payload.variables.input.expectedHeadOid)).toEqual([
-        "head0",
-        "head0",
-      ]);
-      expect(s.sleeps).toEqual([2000]);
-      expect(s.logs.filter((l) => l.includes("attempt 1 of 3 failed (HTTP 499)"))).toHaveLength(1);
-    });
+    it.each([499, 500, 502, 503, 504])(
+      "commits after a %i, with the same head, one log line and a 2 s wait",
+      async (status) => {
+        const s = retrying([{ status, body: "" }, ok]);
+        const r = await s.go();
+        expect(r.error).toBeUndefined();
+        expect(r.outputs).toMatchObject({ sha: "new1", committed: true, stale: false });
+        expect(s.f.requests).toHaveLength(2);
+        expect(s.f.requests.map((q) => q.payload.variables.input.expectedHeadOid)).toEqual([
+          "head0",
+          "head0",
+        ]);
+        expect(s.sleeps).toEqual([2000]);
+        expect(
+          s.logs.filter((l) => l.includes(`attempt 1 of 3 failed (HTTP ${status})`)),
+        ).toHaveLength(1);
+      },
+    );
 
-    it("gives up after three 502s, waiting 2 s then 5 s", async () => {
+    it.each([400, 401, 403, 404, 422, 429])(
+      "does not retry a %i: one request, no wait",
+      async (status) => {
+        const s = retrying([{ status, body: "refused" }]);
+        const r = await s.go();
+        expect(r.error).toBe(`HTTP ${status}: refused`);
+        expect(s.f.requests).toHaveLength(1);
+        expect(s.sleeps).toEqual([]);
+      },
+    );
+
+    it("backs off exponentially and gives up after three 502s", async () => {
       const s = retrying([{ status: 502, body: "bad gateway" }]);
       const r = await s.go();
-      expect(r.error).toBe("HTTP 502: bad gateway (after 3 attempts)");
+      expect(r.error).toContain("HTTP 502: bad gateway (after 3 attempts).");
+      expect(r.error).toContain("Rerun the job");
       expect(r.outputs).toEqual({ sha: "", url: "", committed: false, stale: false });
       expect(s.f.requests).toHaveLength(3);
-      expect(s.sleeps).toEqual([2000, 5000]);
+      expect(s.sleeps).toEqual([2000, 4000]);
       expect(s.logs.filter((l) => l.startsWith("attempt "))).toHaveLength(2);
     });
 
-    it("does not retry a 401", async () => {
-      const s = retrying([{ status: 401, body: "Bad credentials" }]);
+    it("waits the retry-after seconds instead of the backoff", async () => {
+      const s = retrying([
+        { status: 503, body: "", headers: { "retry-after": "7" } },
+        { status: 502, body: "", headers: { "retry-after": "1" } },
+        ok,
+      ]);
       const r = await s.go();
-      expect(r.error).toBe("HTTP 401: Bad credentials");
-      expect(s.f.requests).toHaveLength(1);
-      expect(s.sleeps).toEqual([]);
+      expect(r.error).toBeUndefined();
+      expect(s.sleeps).toEqual([7000, 1000]);
+      expect(s.logs[1]).toContain("retrying in 7 s");
+    });
+
+    it("caps the retry-after at 60 s and ignores one that is not a number of seconds", async () => {
+      const s = retrying([
+        { status: 503, body: "", headers: { "retry-after": "3600" } },
+        { status: 503, body: "", headers: { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" } },
+        ok,
+      ]);
+      await s.go();
+      expect(s.sleeps).toEqual([60_000, 4000]);
     });
 
     it("does not retry a GraphQL error", async () => {
@@ -430,26 +453,32 @@ describe("run", () => {
       expect(r.error).toContain("stale after a transient error");
       expect(r.error).toContain("attempt 1 failed (HTTP 499)");
       expect(r.error).toContain("may have landed");
-      expect(r.error).toContain("check the branch main");
+      expect(r.error).toContain("Rerun the job");
+      expect(r.error).toContain("finds nothing staged");
       expect(s.f.requests).toHaveLength(2);
     });
 
+    it("names every failed attempt when the head is stale after two transients", async () => {
+      const s = retrying([{ status: 499, body: "" }, { status: 502, body: "" }, stale]);
+      const r = await s.go();
+      expect(r.outputs.stale).toBe(true);
+      expect(r.error).toContain("attempt 1 failed (HTTP 499), attempt 2 failed (HTTP 502)");
+      expect(s.f.requests).toHaveLength(3);
+      expect(s.sleeps).toEqual([2000, 4000]);
+    });
+
     it("retries a network error", async () => {
-      let calls = 0;
-      const r = await run({
-        inputs,
-        git: fakeGit(one).git,
-        fetch: (async () => {
-          calls += 1;
-          if (calls === 1) throw new TypeError("fetch failed");
-          return { ok: true, status: 200, text: async () => okBody("new1") };
-        }) as unknown as typeof globalThis.fetch,
-        log: () => {},
-        sleep: noSleep,
-      });
+      const s = retrying([
+        () => {
+          throw new TypeError("fetch failed");
+        },
+        ok,
+      ]);
+      const r = await s.go();
       expect(r.error).toBeUndefined();
       expect(r.outputs.committed).toBe(true);
-      expect(calls).toBe(2);
+      expect(s.f.requests).toHaveLength(2);
+      expect(s.sleeps).toEqual([2000]);
     });
   });
 

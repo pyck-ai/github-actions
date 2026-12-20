@@ -3,8 +3,9 @@
 // GraphQL API, so GitHub signs the commit for the GitHub App that owns the token.
 //
 // Plain ESM, Node stdlib only, no build step: it runs as a `node24` JavaScript
-// action on the runner's bundled Node. Every effect (git, fetch, the log) is injected into `run`, so the rules are testable without
-// git or a network. The entry point at the bottom only wires env and outputs.
+// action on the runner's bundled Node. Every effect (git, fetch, the log, sleep) is
+// injected into `run`, so the rules are testable without git, a network or a wait.
+// The entry point at the bottom only wires env and outputs.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, realpathSync } from "node:fs";
@@ -16,8 +17,12 @@ const DEFAULT_GRAPHQL_URL = "https://api.github.com/graphql";
 const BODY_LIMIT = 2000;
 // 499 is what GitHub's front end answers when it drops a request (empty body).
 const RETRY_STATUSES = new Set([499, 500, 502, 503, 504]);
+// GitHub's guidance: wait the `retry-after` header when it is present, otherwise
+// back off exponentially, and give up after a set number of retries. The wait
+// before retry n is BACKOFF_BASE_MS * 2 ** (n - 1): 2 s, then 4 s.
 const MAX_ATTEMPTS = 3;
-const BACKOFF_MS = [2000, 5000];
+const BACKOFF_BASE_MS = 2000;
+const MAX_RETRY_AFTER_MS = 60_000;
 
 const MUTATION = `
 mutation($input: CreateCommitOnBranchInput!) {
@@ -35,6 +40,12 @@ mutation($input: CreateCommitOnBranchInput!) {
  *   repository: string, graphqlUrl: string,
  * }} Inputs
  * @typedef {{ sha: string, url: string, committed: boolean, stale: boolean }} Outputs
+ * @typedef {(
+ *   { kind: "ok", oid: string, url: string }
+ *   | { kind: "stale", message: string }
+ *   | { kind: "error", message: string }
+ *   | { kind: "transient", message: string, label: string, retryAfterMs?: number }
+ * )} Result One attempt's outcome. `transient` is a failure worth another attempt; `label` names it for the log.
  */
 
 /**
@@ -131,49 +142,57 @@ export function classifyResponse(body) {
 }
 
 /**
- * Send the mutation once. An HTTP error that GitHub's gateway can answer for a
- * request that did not reach the API (RETRY_STATUSES) comes back with
- * `transient: true`; `label` names it for the log.
- * @param {{ fetch: typeof fetch, url: string, token: string, variables: object }} p
+ * The `retry-after` header in milliseconds, capped at MAX_RETRY_AFTER_MS, or
+ * undefined when it is absent or not a number of seconds.
+ * @param {string | null | undefined} header
  */
-export async function createCommit({ fetch, url, token, variables }) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query: MUTATION, variables }),
-    signal: AbortSignal.timeout(120_000),
-  });
-  const body = await response.text();
-  if (!response.ok) {
-    return {
-      kind: "error",
-      message: `HTTP ${response.status}: ${truncate(body)}`,
-      transient: RETRY_STATUSES.has(response.status),
-      label: `HTTP ${response.status}`,
-    };
-  }
-  return classifyResponse(body);
+function parseRetryAfter(header) {
+  if (header == null || !/^\d+$/.test(header.trim())) return undefined;
+  return Math.min(Number(header.trim()) * 1000, MAX_RETRY_AFTER_MS);
 }
 
 /**
- * One attempt; a fetch rejection becomes a result. A network error is
- * transient. The 120 s timeout is not: that attempt already took two minutes,
- * so two more would stretch the step to six, and a server that hangs that long
- * is not the gateway hiccup the retry is for.
- * @param {() => Promise<any>} send
+ * Send the mutation once; never rejects. An HTTP error that GitHub's gateway can
+ * answer for a request that did not reach the API (RETRY_STATUSES), and a
+ * network error, come back as `transient`.
+ *
+ * The 120 s timeout is not transient: that attempt already took two minutes, so
+ * two more would stretch the step to six, and a server that hangs that long is
+ * not the gateway hiccup the retry is for. `AbortSignal.timeout` rejects with a
+ * `TimeoutError`; nothing else aborts the request, so there is no `AbortError`
+ * to name.
+ * @param {{ fetch: typeof fetch, url: string, token: string, variables: object }} p
+ * @returns {Promise<Result>}
  */
-async function attempt(send) {
+export async function createCommit({ fetch, url, token, variables }) {
+  let response;
+  let body;
   try {
-    return await send();
+    response = await fetch(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: MUTATION, variables }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    body = await response.text();
   } catch (err) {
-    const name = /** @type {{ name?: string }} */ (err)?.name;
+    const message = `request failed: ${errorText(err)}`;
+    return /** @type {{ name?: string }} */ (err)?.name === "TimeoutError"
+      ? { kind: "error", message }
+      : { kind: "transient", message, label: "network error" };
+  }
+  if (!response.ok) {
+    const message = `HTTP ${response.status}: ${truncate(body)}`;
+    if (!RETRY_STATUSES.has(response.status)) return { kind: "error", message };
+    const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
     return {
-      kind: "error",
-      message: `request failed: ${errorText(err)}`,
-      transient: name !== "TimeoutError" && name !== "AbortError",
-      label: "network error",
+      kind: "transient",
+      message,
+      label: `HTTP ${response.status}`,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     };
   }
+  return classifyResponse(body);
 }
 
 /**
@@ -211,15 +230,20 @@ export function readInputs(env) {
 
 /**
  * Commit the staged changes on top of HEAD. A transient failure (HTTP 499,
- * 500, 502, 503, 504 or a network error) is retried, up to 3 attempts with 2 s
- * and 5 s between them. GraphQL errors and other 4xx are not retried.
+ * 500, 502, 503, 504 or a network error) is retried, up to MAX_ATTEMPTS
+ * attempts. Between attempts it waits the response's `retry-after` (at most
+ * MAX_RETRY_AFTER_MS) when there is one, otherwise BACKOFF_BASE_MS doubled each
+ * time (2 s, then 4 s). GraphQL errors, the request timeout and other 4xx are
+ * not retried.
  *
  * Retrying cannot commit twice: every attempt sends the same expectedHeadOid,
  * so if an earlier attempt landed server side, the next one is refused as
  * stale. That case is reported as an error and never as success, because the
- * action cannot tell our own commit from someone else's push. If the branch
- * moved before the first attempt, GitHub refuses the commit with no retry and
- * the step fails with `stale=true`; a rerun of the job checks out the new tip.
+ * action cannot tell our own commit from someone else's push. Either way a
+ * rerun of the job is the recovery: it checks out the new tip, and if our
+ * commit landed it finds nothing staged and goes on to the later steps. If the
+ * branch moved before the first attempt, GitHub refuses the commit with no
+ * retry and the step fails with `stale=true`.
  *
  * Failures are returned as `error`, with the outputs a caller should still set.
  * @param {{ inputs: Inputs, git: Git, fetch: typeof fetch, log: (line: string) => void, sleep?: (ms: number) => Promise<void> }} deps
@@ -253,25 +277,32 @@ export async function run({ inputs, git, fetch, log, sleep = realSleep }) {
     expectedHeadOid,
     changes,
   });
-  const send = () =>
-    createCommit({ fetch, url: inputs.graphqlUrl, token: inputs.token, variables });
-  let result;
-  let attempts = 0;
-  /** @type {string | undefined} */
-  let firstTransient;
-  for (;;) {
-    attempts += 1;
-    result = await attempt(send);
-    if (!result.transient || attempts === MAX_ATTEMPTS) break;
-    firstTransient ??= result.label;
-    const wait = /** @type {number} */ (BACKOFF_MS[attempts - 1]);
+  /** @type {string[]} the failed attempts, as "attempt <n> failed (<label>)" */
+  const failed = [];
+  let result = await createCommit({
+    fetch,
+    url: inputs.graphqlUrl,
+    token: inputs.token,
+    variables,
+  });
+  while (result.kind === "transient") {
+    failed.push(`attempt ${failed.length + 1} failed (${result.label})`);
+    if (failed.length === MAX_ATTEMPTS) {
+      result = {
+        kind: "error",
+        message:
+          `${result.message} (after ${MAX_ATTEMPTS} attempts). The commit may have landed. ` +
+          `Rerun the job: if the commit is there, the rerun finds nothing staged and runs the ` +
+          `later steps; if not, it commits again.`,
+      };
+      break;
+    }
+    const wait = result.retryAfterMs ?? BACKOFF_BASE_MS * 2 ** (failed.length - 1);
     log(
-      `attempt ${attempts} of ${MAX_ATTEMPTS} failed (${result.label}); retrying in ${wait / 1000} s`,
+      `attempt ${failed.length} of ${MAX_ATTEMPTS} failed (${result.label}); retrying in ${wait / 1000} s`,
     );
     await sleep(wait);
-  }
-  if (attempts > 1 && result.kind === "error") {
-    result = { ...result, message: `${result.message} (after ${attempts} attempts)` };
+    result = await createCommit({ fetch, url: inputs.graphqlUrl, token: inputs.token, variables });
   }
 
   if (result.kind === "ok") {
@@ -283,13 +314,14 @@ export async function run({ inputs, git, fetch, log, sleep = realSleep }) {
   }
   if (result.kind === "stale") {
     outputs.stale = true;
-    if (firstTransient) {
+    if (failed.length > 0) {
       return {
         outputs,
         error:
-          `stale after a transient error: attempt 1 failed (${firstTransient}), then branch ` +
-          `${inputs.branch} no longer pointed to ${expectedHeadOid}. The commit may have landed; ` +
-          `check the branch ${inputs.branch}. ` +
+          `stale after a transient error: ${failed.join(", ")}, then branch ` +
+          `${inputs.branch} no longer pointed to ${expectedHeadOid}. The commit may have landed. ` +
+          `Rerun the job: if the commit is there, the rerun finds nothing staged and runs the ` +
+          `later steps; if not, it commits again. ` +
           `GitHub said: ${truncate(result.message)}`,
       };
     }
