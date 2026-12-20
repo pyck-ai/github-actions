@@ -6,6 +6,7 @@
 - [Usage](#usage)
 - [Behaviour](#behaviour)
 - [When the branch moved](#when-the-branch-moved)
+- [Retries](#retries)
 - [Why the API and not git](#why-the-api-and-not-git)
 -->
 
@@ -66,17 +67,24 @@ jobs:
 - The staged changes are read from the git index relative to `HEAD` (`git diff --cached --no-renames --name-status -z`). A deletion goes to `fileChanges.deletions`, everything else to `fileChanges.additions` with the content from the index (`git show :<path>`, not the working tree), as base64 of the raw bytes, so binary files survive. A rename is sent as a deletion and an addition.
 - The new commit goes on top of `git rev-parse HEAD` (`expectedHeadOid`). The request sets no author, committer or signature.
 - Nothing staged is not an error: `committed=false`, `sha` empty, exit 0, and no request is sent.
-- Any other GraphQL or HTTP error fails the step with the message, cut to 2000 characters. The token is never printed.
+- A transient failure is retried: HTTP 499, 500, 502, 503 or 504, or a network error. There are at most 3 attempts, with 2 s and then 5 s between them, and each retry logs one line with the attempt number and the status. The 120 s request timeout is not retried. See [Retries](#retries).
+- Any other GraphQL or HTTP error, and the last failed attempt, fails the step with the message, cut to 2000 characters. After retries the message ends with `(after <n> attempts)`. The token is never printed.
 - The step logs the URL of the new commit.
 
 ## When the branch moved
 
-The action sends one request. Another job may push to the branch between your checkout and the commit. GitHub then refuses the commit with `Expected branch to point to "<sha>" but it did not.  Pull and try again.` The action does not retry: it sets `stale=true` and fails the step with a message naming the branch and the head it expected. Nothing was committed. Rerun the job; the new run checks out the new tip.
+Another job may push to the branch between your checkout and the commit. GitHub then refuses the commit with `Expected branch to point to "<sha>" but it did not.  Pull and try again.` The action does not retry this: it sets `stale=true` and fails the step with a message naming the branch and the head it expected. Nothing was committed. Rerun the job; the new run checks out the new tip.
 
 Two rules for the caller follow:
 
 - Check out the tip of the branch you commit to (`ref: <branch>` in `actions/checkout`). The commit goes on top of `HEAD`, so a checkout of an older commit is stale from the start.
 - Put the step before any step that applies the change (a deploy, a push to another system). A failed step stops the job, so nothing later runs on a change that was not committed.
+
+## Retries
+
+GitHub's gateway sometimes answers a request with an empty `HTTP 499` or a 5xx although nothing is wrong with the request; the same call works a moment later. The action retries those answers (see [Behaviour](#behaviour)). A GraphQL error, a stale head and any other 4xx are never retried.
+
+A retry cannot create a second commit. Every attempt sends the same `expectedHeadOid`, so if an earlier attempt did land on GitHub's side, the next one is refused as stale. The action cannot tell its own commit from someone else's push, so it does not report success then. It sets `stale=true` and fails the step with `stale after a transient error ... The commit may have landed; check the branch`. Look at the branch: if the commit is there, the work is done; if not, rerun the job.
 
 ## Why the API and not git
 
