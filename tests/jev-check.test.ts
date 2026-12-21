@@ -23,7 +23,11 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function runJevCheck(extraEnv: Record<string, string>, args: string[] = ["check"]) {
+function runJevCheck(
+  extraEnv: Record<string, string>,
+  args: string[] = ["check"],
+  key = "or-secret",
+) {
   const dir = mkdtempSync(join(tmpdir(), "jev-check-tests-"));
   dirs.push(dir);
   const bin = join(dir, "bin");
@@ -42,7 +46,7 @@ function runJevCheck(extraEnv: Record<string, string>, args: string[] = ["check"
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
     ...extraEnv,
   };
-  const r = spawnSync("bash", [script, input, output, "or-secret", "img:test", ...args], {
+  const r = spawnSync("bash", [script, input, output, key, "img:test", ...args], {
     env,
     encoding: "utf8",
   });
@@ -105,6 +109,26 @@ describe("jev-check run.sh", () => {
     const r = runJevCheck({ JEV_CLI_ROUTE: "proxy" });
     expect(r.status).toBe(2);
     expect(r.docker).toBe("");
+  });
+
+  it("route proxy with an empty OpenRouter key runs and passes no OPENROUTER_API_KEY", () => {
+    const r = runJevCheck(
+      { PYCKLLM_API_KEY: "sk-proxy-secret", JEV_CLI_ROUTE: "proxy" },
+      ["check"],
+      "",
+    );
+    expect(r.status).toBe(0);
+    expect(r.docker).toContain("-e PYCKLLM_API_KEY -e JEV_CLI_ROUTE img:test");
+    expect(r.docker).not.toContain("OPENROUTER_API_KEY");
+  });
+
+  it.each(["auto", "direct"])("exits 2 for route %s with an empty OpenRouter key", (route) => {
+    const r = runJevCheck({ PYCKLLM_API_KEY: "k", JEV_CLI_ROUTE: route }, ["check"], "");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("::error::");
+    expect(r.stderr).toContain("OpenRouter API key");
+    expect(r.docker).toBe("");
+    expect(r.has("a.json")).toBe(false);
   });
 
   it("without models runs once per file with plain output names", () => {

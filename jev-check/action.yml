@@ -45,10 +45,13 @@ inputs:
   openrouter-api-key:
     description: >-
       OpenRouter API key for the jev CLI; pass the caller's
-      OPENROUTER_API_KEY secret. Passed into the container by
-      name only, never as a command-line value, so it never appears in
-      `docker inspect` or a process listing on the runner host.
-    required: true
+      OPENROUTER_API_KEY secret. Needed for `route: auto` and `direct`
+      (an empty key exits 2); not read with `route: proxy`, where it may be
+      left empty. Passed into the container by name only, never as a
+      command-line value, so it never appears in `docker inspect` or a
+      process listing on the runner host.
+    required: false
+    default: ""
   pyckllm-api-key:
     description: >-
       LiteLLM virtual key for a LiteLLM proxy (its address goes in

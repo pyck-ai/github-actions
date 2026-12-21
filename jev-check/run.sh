@@ -11,7 +11,11 @@
 #                         {"context": string, "propositions": [string, ...]};
 #                         for `ask`, {"state": ..., "questions": {...}}
 #   output-dir            directory to write results to; created if missing
-#   openrouter-api-key    OpenRouter key for the jev CLI. Exported as
+#   openrouter-api-key    OpenRouter key for the jev CLI. May be empty only
+#                         with JEV_CLI_ROUTE=proxy (jev never reads it
+#                         then); with `auto` or `direct` an empty key exits
+#                         2 before the image is pulled or any output
+#                         written. When non-empty, exported as
 #                         OPENROUTER_API_KEY and passed into the container
 #                         by name only (`-e OPENROUTER_API_KEY`, no `=value`)
 #                         so the key is never a command-line argument to
@@ -102,7 +106,7 @@ set -euo pipefail
 
 input_dir="${1:?input-dir required}"
 output_dir="${2:?output-dir required}"
-openrouter_key="${3:?OpenRouter API key required}"
+openrouter_key="${3-}"
 image="${4:?image required}"
 command="${5:-check}"
 
@@ -125,6 +129,11 @@ if [ "$route" = "proxy" ] && [ -z "${PYCKLLM_API_KEY:-}" ]; then
   exit 2
 fi
 
+if [ "$route" != "proxy" ] && [ -z "$openrouter_key" ]; then
+  echo "::error::OpenRouter API key required unless route is 'proxy'" >&2
+  exit 2
+fi
+
 # Whole-string read: IFS splits on spaces, tabs and newlines; `-d ''` keeps it
 # from stopping at the first line. read returns non-zero at EOF, hence `|| true`.
 models=()
@@ -136,12 +145,14 @@ for model in "${models[@]+"${models[@]}"}"; do
   fi
 done
 
-export OPENROUTER_API_KEY="$openrouter_key"
-
 # Names only (never `-e NAME=value`): values stay out of `docker inspect` and
 # the process list. The proxy variables are passed only with a proxy key, so
 # without one the docker command line is the one from before this feature.
-env_args=(-e OPENROUTER_API_KEY)
+env_args=()
+if [ -n "$openrouter_key" ]; then
+  export OPENROUTER_API_KEY="$openrouter_key"
+  env_args+=(-e OPENROUTER_API_KEY)
+fi
 if [ -n "${PYCKLLM_API_KEY:-}" ]; then
   export JEV_CLI_ROUTE="$route"
   env_args+=(-e PYCKLLM_API_KEY -e JEV_CLI_ROUTE)
