@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildVariables,
   classifyResponse,
@@ -21,6 +21,7 @@ const STALE_MESSAGE = 'Expected branch to point to "abc" but it did not.  Pull a
 const dirs: string[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -67,14 +68,22 @@ type Payload = {
 };
 
 type Reply = { status: number; body: string; headers?: Record<string, string> };
-type Responder = (init: { body: string }) => Reply;
+type Init = { body: string; signal?: AbortSignal };
+type Responder = (init: Init) => Reply | Promise<Reply>;
+
+/** A request that is never answered: only the signal that reaches fetch ends it. */
+const hang: Responder = ({ signal }) =>
+  new Promise((_, reject) => {
+    if (!signal) return reject(new Error("no signal reached fetch"));
+    signal.addEventListener("abort", () => reject(signal.reason));
+  });
 
 function fakeFetch(responses: Responder[] | Reply[]) {
   const requests: { url: string; headers: Record<string, string>; payload: Payload }[] = [];
-  const fetch = (async (url: string, init: { body: string; headers: Record<string, string> }) => {
+  const fetch = (async (url: string, init: Init & { headers: Record<string, string> }) => {
     requests.push({ url, headers: init.headers, payload: JSON.parse(init.body) });
     const next = responses[Math.min(requests.length - 1, responses.length - 1)];
-    const r = typeof next === "function" ? next(init) : next;
+    const r = typeof next === "function" ? await next(init) : next;
     return {
       ok: r!.status >= 200 && r!.status < 300,
       status: r!.status,
@@ -349,24 +358,121 @@ describe("run", () => {
     expect(r.error).toContain("after 3 attempts");
   });
 
-  it("does not retry the request timeout", async () => {
-    const s = setup({
-      responses: [
-        () => {
-          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-        },
-      ],
-    });
-    const r = await s.go();
-    expect(s.f.requests).toHaveLength(1);
-    expect(s.sleeps).toEqual([]);
-    expect(r.error).toContain("request failed");
-    expect(r.error).not.toContain("attempts");
-  });
-
   describe("retry", () => {
     const retrying = (responses: (Reply | Responder)[]) =>
       setup({ responses: responses as Reply[] });
+
+    const timeout: Responder = () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    };
+
+    it("commits after a request timeout, with a 30 s limit per attempt", async () => {
+      const limit = vi.spyOn(AbortSignal, "timeout");
+      const s = retrying([timeout, ok]);
+      const r = await s.go();
+      expect(r.error).toBeUndefined();
+      expect(r.outputs).toMatchObject({ sha: "new1", committed: true, stale: false });
+      expect(limit.mock.calls).toEqual([[30_000], [30_000]]);
+      expect(s.sleeps).toEqual([2000]);
+      expect(s.logs).toContain("attempt 1 of 3 failed (timeout after 30 s); retrying in 2 s");
+      expect(s.logs.join("\n")).not.toContain("secret-token");
+    });
+
+    it("retries a timeout while the response body is read, and logs the HTTP status", async () => {
+      const s = retrying([
+        {
+          status: 200,
+          headers: { server: "github.com", "x-github-request-id": "C0DE:1F:2A" },
+          get body(): string {
+            throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+          },
+        },
+        ok,
+      ]);
+      const r = await s.go();
+      expect(r.error).toBeUndefined();
+      expect(s.f.requests).toHaveLength(2);
+      expect(s.logs).toContainEqual(
+        expect.stringMatching(
+          /^request: attempt=1 status=timeout http=200 duration=\d+\.\ds server=github\.com x-github-request-id=C0DE:1F:2A$/,
+        ),
+      );
+    });
+
+    it("logs one line per attempt: a 499, a hung request and a success", async () => {
+      const after = AbortSignal.timeout.bind(AbortSignal);
+      vi.spyOn(AbortSignal, "timeout").mockImplementation(() => after(20));
+      const headers = { server: "github.com", "x-github-request-id": "C0DE:1F:2A" };
+      const s = retrying([{ status: 499, body: "" }, hang, { ...ok, headers }]);
+      const r = await s.go();
+      expect(r.outputs.committed).toBe(true);
+      expect(
+        s.logs
+          .filter((l) => l.startsWith("request: "))
+          .map((l) => l.replace(/duration=\d+\.\ds/, "duration=N")),
+      ).toEqual([
+        "request: attempt=1 status=499 duration=N server=- x-github-request-id=-",
+        "request: attempt=2 status=timeout duration=N server=- x-github-request-id=-",
+        "request: attempt=3 status=200 duration=N server=github.com x-github-request-id=C0DE:1F:2A",
+      ]);
+      // The hung attempt lasts about 20 ms, so a duration in seconds stays below 1.
+      const hung = s.logs.find((l) => l.startsWith("request: attempt=2 "))!;
+      expect(Number(/duration=(\d+\.\d)s/.exec(hung)![1])).toBeLessThan(1);
+      expect(s.logs.join("\n")).not.toContain("secret-token");
+    });
+
+    it("keeps a header value from starting a log line or a workflow command", async () => {
+      const headers = {
+        server: "a\r\n::error::b",
+        "x-github-request-id": `##[error]${"c".repeat(200)}`,
+      };
+      const s = retrying([{ ...ok, headers }]);
+      await s.go();
+      const line = s.logs.find((l) => l.startsWith("request: "))!;
+      expect(line).not.toMatch(/[\r\n]|##\[/);
+      expect(line).toContain("server=a??::error::b ");
+      // 85 characters around the second value, which is cut to 100.
+      expect(line.length).toBeLessThanOrEqual(185);
+    });
+
+    it("commits after a 499 and then a timeout", async () => {
+      const s = retrying([{ status: 499, body: "" }, timeout, ok]);
+      const r = await s.go();
+      expect(r.error).toBeUndefined();
+      expect(r.outputs).toMatchObject({ sha: "new1", committed: true, stale: false });
+      expect(s.f.requests.map((q) => q.payload.variables.input.expectedHeadOid)).toEqual([
+        "head0",
+        "head0",
+        "head0",
+      ]);
+      expect(s.sleeps).toEqual([2000, 4000]);
+    });
+
+    it("gives up after three timeouts", async () => {
+      const s = retrying([timeout]);
+      const r = await s.go();
+      expect(r.error).toContain(
+        "request failed: The operation was aborted due to timeout (after 3 attempts).",
+      );
+      expect(r.error).toContain("may have landed");
+      expect(r.error).toContain("Rerun the job");
+      expect(r.error).not.toContain("secret-token");
+      expect(r.outputs).toEqual({ sha: "", url: "", committed: false, stale: false });
+      expect(s.f.requests).toHaveLength(3);
+      expect(s.sleeps).toEqual([2000, 4000]);
+      expect(s.logs.join("\n")).not.toContain("secret-token");
+    });
+
+    it("reports stale after a timeout as possibly landed", async () => {
+      const s = retrying([timeout, stale]);
+      const r = await s.go();
+      expect(r.outputs).toEqual({ sha: "", url: "", committed: false, stale: true });
+      expect(r.error).toContain("attempt 1 failed (timeout after 30 s)");
+      expect(r.error).toContain("may have landed");
+      expect(r.error).toContain("Rerun the job");
+      expect(r.error).not.toContain("secret-token");
+      expect(s.f.requests).toHaveLength(2);
+    });
 
     it.each([499, 500, 502, 503, 504])(
       "commits after a %i, with the same head, one log line and a 2 s wait",
@@ -418,7 +524,7 @@ describe("run", () => {
       const r = await s.go();
       expect(r.error).toBeUndefined();
       expect(s.sleeps).toEqual([7000, 5000]);
-      expect(s.logs[1]).toContain("retrying in 7 s");
+      expect(s.logs).toContain("attempt 1 of 3 failed (HTTP 503); retrying in 7 s");
     });
 
     it("never waits less than the backoff, even for retry-after: 0", async () => {
@@ -504,6 +610,11 @@ describe("run", () => {
       expect(r.outputs.committed).toBe(true);
       expect(s.f.requests).toHaveLength(2);
       expect(s.sleeps).toEqual([2000]);
+      expect(s.logs).toContainEqual(
+        expect.stringMatching(
+          /^request: attempt=1 status=network-error duration=\d+\.\ds server=- x-github-request-id=-$/,
+        ),
+      );
     });
   });
 
